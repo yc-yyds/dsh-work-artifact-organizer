@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Work artifact organizer",
+    "description": "After a new task, formal deliverables and needed materials are copied into 备份 (backup) in the working folder. The assistant reads the workspace first and groups work by topic and content: existing structures or saved category rules are followed; without rules it creates temporary categories from content rather than a fixed template. Unclassifiable items go to 其他. Backup uses up to three levels: category, task/project, and optional subfolders. The 分类定义工作台 under 更多 manages shared categories and optional per-workspace rules; workspaces without their own rules use the shared ones. Edits only affect future tasks and never move archived files; temporary categories are not saved back. Requested paths, formats, opt-outs, and AGENTS.md rules win; ordinary Q&A is not saved. No background watching. Ask to audit a workspace read-only for broken index links, loose category files, and unlisted projects.",
+    "detail": "docs/DETAIL.md"
+  }
+}

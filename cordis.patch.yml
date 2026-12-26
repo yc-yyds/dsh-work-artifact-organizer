@@ -1,0 +1,4 @@
+# Insert this plugin into the host composition of the profile where it is installed.
+- insert:
+    - id: work-artifact-organizer
+      name: dsh-work-artifact-organizer

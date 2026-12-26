@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="Work artifact organizer">
+  <path d="M5 12.5A2.5 2.5 0 0 1 7.5 10h6.2l2.4 2.6h12.4A2.5 2.5 0 0 1 31 15.1v12.4a2.5 2.5 0 0 1-2.5 2.5h-21A2.5 2.5 0 0 1 5 27.5z" fill="#4d6bfe"/>
+  <rect x="11.5" y="14" width="13" height="14" rx="2" fill="#ffffff"/>
+  <rect x="14.5" y="18" width="7" height="2" rx="1" fill="#4d6bfe"/>
+  <rect x="14.5" y="21.5" width="7" height="2" rx="1" fill="#4d6bfe"/>
+  <rect x="14.5" y="25" width="4.5" height="2" rx="1" fill="#4d6bfe"/>
+</svg>

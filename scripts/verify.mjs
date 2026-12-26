@@ -1,0 +1,1253 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
+
+const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const skillDir = join(pluginRoot, "skill", "work-artifact-organizer");
+const p = (...parts) => parts.join(sep);
+const FORBIDDEN_SVG = /<script\b|<style\b|<foreignObject\b|<text\b|<image\b|<animate|<set\b|<discard\b|\bon[a-z]+\s*=|\bhref\s*=\s*["']https?:/i;
+
+// ---------------------------------------------------------------------------
+// Manifest, display metadata, and artwork
+// ---------------------------------------------------------------------------
+
+const packageJson = JSON.parse(readFileSync(join(pluginRoot, "package.json"), "utf8"));
+assert.equal(packageJson.name, "dsh-work-artifact-organizer");
+assert.equal(packageJson.type, "module");
+assert.equal(packageJson.exports?.["."], "./lib/index.js");
+assert.equal(packageJson.exports?.["./client"], "./lib/client.js");
+assert.equal(packageJson.exports?.["./locale/*.json"], "./locale/*.json");
+assert.equal(packageJson.icon, "./icon.svg");
+assert.deepEqual(packageJson.dsh?.client, { platform: "web", immediately: true });
+assert.ok(
+  typeof packageJson.engines?.dsh === "string" && /^\^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(packageJson.engines.dsh),
+  "engines.dsh declares the supported DSH range",
+);
+assert.equal(packageJson.engines?.node, ">=20");
+assert.equal(packageJson.dsh?.bundle?.patch, "./cordis.patch.yml");
+for (const key of [".", "./client", "./package.json", "./cordis.patch.yml", "./icon"]) {
+  const target = packageJson.exports?.[key];
+  assert.equal(typeof target, "string", `exports["${key}"] is declared`);
+  assert.ok(existsSync(join(pluginRoot, target)), `exports["${key}"] resolves: ${target}`);
+}
+assert.ok(Array.isArray(packageJson.files), "files is declared");
+for (const entry of packageJson.files) {
+  assert.ok(existsSync(join(pluginRoot, entry)), `files entry exists: ${entry}`);
+}
+for (const entry of [
+  "lib",
+  "cordis.patch.yml",
+  "locale",
+  "icon.svg",
+  "docs/DETAIL.md",
+  "docs/DETAIL.zh.md",
+  "docs/preview.svg",
+  "skill/work-artifact-organizer/SKILL.md",
+  "skill/work-artifact-organizer/scripts/audit.py",
+  "README.md",
+  "LICENSE",
+]) {
+  assert.ok(packageJson.files.includes(entry), `files includes ${entry}`);
+}
+assert.ok(
+  packageJson.files.every((entry) => !entry.startsWith("docs/superpowers")),
+  "internal design specs are excluded from package files",
+);
+assert.ok(
+  !existsSync(join(pluginRoot, ".dsh", "skills", "work-artifact-organizer")),
+  "bundled skill is not under the .dsh/skills discovery path",
+);
+const patchText = readFileSync(join(pluginRoot, "cordis.patch.yml"), "utf8");
+assert.match(patchText, /id:\s*work-artifact-organizer\b/);
+assert.match(patchText, /name:\s*dsh-work-artifact-organizer\b/);
+
+const iconPath = join(pluginRoot, "icon.svg");
+const iconSize = statSync(iconPath).size;
+assert.ok(iconSize <= 256 * 1024, "icon.svg fits the 256 KiB limit");
+const icon = readFileSync(iconPath, "utf8");
+assert.match(icon, /<svg\b[^>]*\bwidth="36"/, "icon.svg uses the 36px icon canvas");
+assert.match(icon, /<svg\b[^>]*\bheight="36"/, "icon.svg uses the 36px icon canvas");
+assert.match(icon, /<svg\b[^>]*\bviewBox="0 0 36 36"/, "icon.svg uses the 36x36 viewBox");
+assert.doesNotMatch(
+  icon,
+  /<rect\b(?=[^>]*\bwidth="36")(?=[^>]*\bheight="36")/,
+  "icon.svg draws no full-canvas tile or background",
+);
+assert.doesNotMatch(icon, FORBIDDEN_SVG, "icon.svg is self-contained");
+
+const detailImages = [];
+for (const lang of ["en", "zh"]) {
+  const locale = JSON.parse(readFileSync(join(pluginRoot, "locale", `${lang}.json`), "utf8"));
+  const meta = locale.meta;
+  assert.equal(typeof meta.title, "string", `${lang} title is a string`);
+  assert.ok(meta.title.trim().length > 0, `${lang} title is non-empty`);
+  assert.equal(typeof meta.description, "string", `${lang} description is a string`);
+  assert.ok(
+    meta.description.trim().length >= (lang === "zh" ? 80 : 250),
+    `${lang} description explains the capability and how to use it`,
+  );
+  assert.ok(meta.description.length <= 1000, `${lang} description stays concise`);
+  assert.doesNotMatch(meta.description, /[`*#]|\[[^\]]+\]\(/, `${lang} description is plain text`);
+  assert.equal(typeof meta.detail, "string", `${lang} meta.detail is declared`);
+  assert.match(meta.detail, /^docs\/DETAIL(?:\.[a-z-]+)?\.md$/, `${lang} meta.detail stays in docs/`);
+  const docPath = join(pluginRoot, ...meta.detail.split("/"));
+  assert.ok(existsSync(docPath), `${lang} detail document exists: ${meta.detail}`);
+  const docLines = readFileSync(docPath, "utf8").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  assert.equal(docLines.length, 1, `${lang} detail document contains exactly one image line`);
+  const image = docLines[0].match(/^!\[([^\]]+)\]\(([^)]+)\)$/);
+  assert.ok(image, `${lang} detail document is one Markdown image`);
+  assert.ok(image[1].trim().length >= 12, `${lang} image alt text is meaningful`);
+  assert.doesNotMatch(image[2], /^[a-z]+:|^\/|\\/, `${lang} image path is package-relative`);
+  const imagePath = resolve(dirname(docPath), image[2]);
+  assert.ok(imagePath.startsWith(pluginRoot + sep), `${lang} image stays inside the package`);
+  assert.ok(existsSync(imagePath), `${lang} detail image exists: ${image[2]}`);
+  detailImages.push(imagePath);
+}
+const previewPaths = [...new Set(detailImages)];
+assert.equal(previewPaths.length, 1, "en and zh detail documents share one variant of the single feature image");
+const previewPath = previewPaths[0];
+const preview = readFileSync(previewPath, "utf8");
+assert.match(
+  preview,
+  /<svg\b[^>]*\bwidth="640"[^>]*\bheight="360"[^>]*\bviewBox="0 0 640 360"/,
+  "feature image is a 16:9 640x360 SVG",
+);
+assert.ok(statSync(previewPath).size <= 1024 * 1024, "feature image stays within the 1 MiB recommendation");
+assert.doesNotMatch(preview, FORBIDDEN_SVG, "feature image is self-contained and text-free");
+
+// ---------------------------------------------------------------------------
+// Helpers for the category workbench contract
+// ---------------------------------------------------------------------------
+
+/** In-memory stand-in for the DSH storage-domain facility. */
+function createFakeStorageDomain(options = {}) {
+  const state = new Map();
+  for (const record of options.categories ?? []) state.set(record.id, structuredClone(record));
+  let globalState = options.global === undefined ? undefined : structuredClone(options.global);
+  const specs = [];
+  const tableNames = [];
+  let openCalls = 0;
+  let scans = 0;
+  let closeCalls = 0;
+  let failPut = false;
+  let failPutOnCall = 0;
+  let putAttempts = 0;
+  let failDelete = false;
+  let failGlobal = false;
+  let putDelayMs = 0;
+
+  function open(spec) {
+    openCalls += 1;
+    specs.push(spec);
+    if (globalState === undefined && spec.global) {
+      globalState = structuredClone(spec.global.initial);
+    }
+    let closed = false;
+    const table = {
+      get size() {
+        if (closed) throw new Error("storage domain is closed");
+        return state.size;
+      },
+      get(key) {
+        if (closed) throw new Error("storage domain is closed");
+        return state.get(key);
+      },
+      entries() {
+        if (closed) throw new Error("storage domain is closed");
+        scans += 1;
+        return state.entries();
+      },
+      async put(key, value) {
+        if (closed) throw new Error("storage domain is closed");
+        if (putDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, putDelayMs));
+        if (closed) throw new Error("storage domain is closed");
+        if (failPut) throw new Error("simulated put failure");
+        putAttempts += 1;
+        if (failPutOnCall > 0 && putAttempts === failPutOnCall) {
+          throw new Error("simulated put failure");
+        }
+        state.set(key, structuredClone(value));
+      },
+      async delete(key) {
+        if (closed) throw new Error("storage domain is closed");
+        if (failDelete) throw new Error("simulated delete failure");
+        return state.delete(key);
+      },
+    };
+    const global = spec.global
+      ? {
+          get() {
+            if (closed) throw new Error("storage domain is closed");
+            return structuredClone(globalState);
+          },
+          async set(value) {
+            if (closed) throw new Error("storage domain is closed");
+            if (failGlobal) throw new Error("simulated global write failure");
+            globalState = structuredClone(value);
+          },
+        }
+      : undefined;
+    return Promise.resolve({
+      table(name) {
+        if (closed) throw new Error("storage domain is closed");
+        tableNames.push(name);
+        return table;
+      },
+      global,
+      close() {
+        if (!closed) {
+          closed = true;
+          closeCalls += 1;
+        }
+        return Promise.resolve();
+      },
+    });
+  }
+
+  return {
+    service: { open },
+    specs,
+    tableNames,
+    get scans() {
+      return scans;
+    },
+    get openCalls() {
+      return openCalls;
+    },
+    get closeCalls() {
+      return closeCalls;
+    },
+    setFailPut(value) {
+      failPut = value;
+    },
+    failPutOn(attempt) {
+      failPutOnCall = attempt;
+      putAttempts = 0;
+    },
+    setFailGlobal(value) {
+      failGlobal = value;
+    },
+    setFailDelete(value) {
+      failDelete = value;
+    },
+    setPutDelay(ms) {
+      putDelayMs = ms;
+    },
+    records() {
+      return [...state.values()].map((record) => structuredClone(record));
+    },
+    getGlobal() {
+      return globalState === undefined ? undefined : structuredClone(globalState);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Plugin module and runtime contract (mock ctx)
+// ---------------------------------------------------------------------------
+
+const plugin = await import(pathToFileURL(join(pluginRoot, "lib", "index.js")).href);
+const categoryStoreModule = await import(pathToFileURL(join(pluginRoot, "lib", "category-store.js")).href);
+assert.equal(plugin.name, "dsh-work-artifact-organizer");
+assert.deepEqual(plugin.inject, ["skills", "tools", "workingDirectory", "storageDomain"]);
+assert.equal(typeof categoryStoreModule.createCategoryStore, "function");
+
+const fixture = mkdtempSync(join(tmpdir(), "work-artifact-organizer-"));
+const cleanRoot = mkdtempSync(join(tmpdir(), "work-artifact-organizer-clean-"));
+const emptyRoot = mkdtempSync(join(tmpdir(), "work-artifact-organizer-empty-"));
+const extraRoot = mkdtempSync(join(tmpdir(), "work-artifact-organizer-extra-"));
+try {
+  mkdirSync(join(fixture, ".git"));
+  mkdirSync(join(fixture, "原位目录"));
+  writeFileSync(join(fixture, "原位目录", "文件.txt"), "原位文件\n");
+  mkdirSync(join(fixture, "学习与课程", "已列项目"), { recursive: true });
+  mkdirSync(join(fixture, "学习与课程", "未列项目"), { recursive: true });
+  writeFileSync(join(fixture, "学习与课程", "散件.md"), "# 散件\n");
+  mkdirSync(join(fixture, "自定义区", "子项"), { recursive: true });
+  mkdirSync(join(fixture, "自定义区", "已收录"), { recursive: true });
+  writeFileSync(join(fixture, "自定义区", "已收录", "说明.md"), "# 内容");
+  writeFileSync(join(fixture, "AGENTS.md"), "# AGENTS\n");
+
+  let symlinkCreated = false;
+  let symlinkNote = "";
+  try {
+    symlinkSync(join(fixture, "学习与课程", "已列项目"), join(fixture, "学习与课程", "链接项目"), "junction");
+    symlinkCreated = true;
+  } catch (error) {
+    if (process.platform === "win32") {
+      throw new Error(`Windows junction setup failed; the linked-entry branch cannot be verified: ${error.message}`);
+    }
+    // Directory symlinks may need extra privileges on non-Windows hosts.
+    symlinkNote = `skipped (symlink setup failed: ${error.code ?? error.message})`;
+  }
+
+  const indexLines = [
+    "# 工作区目录（验证夹具）",
+    "",
+    "[学习与课程](学习与课程/)",
+    "[已列项目](学习与课程/已列项目/)",
+    "[缺失报告](学习与课程/已列项目/报告.docx)",
+    "[缺失目录](学习与课程/不存在/)",
+    ...(symlinkCreated ? ["[链接项目](学习与课程/链接项目)"] : []),
+    ...(symlinkCreated ? ["[链接内文件](学习与课程/链接项目/不存在.txt)"] : []),
+    "[项目内文件](自定义区/已收录/说明.md)",
+    "[自定义区](自定义区/)",
+    "[外链](https://example.com/x/)",
+    "[锚点](#说明)",
+    "[上级](../外面/)",
+    "[编码路径](学习与课程/%E5%B7%B2%E5%88%97%E9%A1%B9%E7%9B%AE/)",
+    "",
+  ];
+  writeFileSync(join(fixture, "工作区目录.md"), indexLines.join("\n"), "utf8");
+
+  const cleanIndex = "\uFEFF# 干净目录\n";
+  const cleanIndexPath = join(cleanRoot, "工作区目录.md");
+  writeFileSync(cleanIndexPath, cleanIndex, "utf8");
+
+  const expectedLines = [
+    `失效 ${p("学习与课程", "已列项目", "报告.docx")}`,
+    `失效 ${p("学习与课程", "不存在")}`,
+    ...(symlinkCreated ? [`跳过链接 ${p("学习与课程", "链接项目")}`] : []),
+    ...(symlinkCreated ? [`跳过链接 ${p("学习与课程", "链接项目", "不存在.txt")}`] : []),
+    "需人工核对 ../外面/",
+    "原位保留，核对用途 原位目录",
+    `分类散件 ${p("学习与课程", "散件.md")}`,
+    `未列项目 ${p("学习与课程", "未列项目")}`,
+    ...(symlinkCreated ? [`跳过链接 ${p("学习与课程", "链接项目")}`] : []),
+    `未列项目 ${p("自定义区", "子项")}`,
+    "有效路径 4，失效链接 2",
+  ];
+  const expectedReport = expectedLines.join("\n");
+
+  const snapshot = (base) => {
+    const out = [];
+    const walk = (dir) => {
+      const entries = readdirSync(dir, { withFileTypes: true })
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      for (const entry of entries) {
+        const abs = join(dir, entry.name);
+        const rel = relative(base, abs);
+        if (entry.isSymbolicLink()) {
+          out.push(`${rel}|link`);
+        } else if (entry.isDirectory()) {
+          out.push(`${rel}|dir`);
+          walk(abs);
+        } else {
+          const info = statSync(abs);
+          out.push(`${rel}|file|${info.size}|${info.mtimeMs}`);
+        }
+      }
+    };
+    walk(base);
+    return out.join("\n");
+  };
+  const before = snapshot(fixture);
+
+  let ensureCalls = 0;
+  let ensured = null;
+  const disposed = { skill: false, tool: false };
+  const unregisteredTools = [];
+  const registered = { skills: [], tools: [], effects: [], injects: [] };
+  const storage = createFakeStorageDomain();
+  const scopedStorage = createFakeStorageDomain();
+  const routes = new Map();
+  const disposedRoutes = [];
+  const connection = {
+    fetch: {
+      register(route) {
+        assert.equal(typeof route.path, "string", "route path is a string");
+        assert.deepEqual(route.methods, ["POST"], "workbench routes are POST-only");
+        assert.equal(route.requestBody, "buffered", "workbench routes buffer the JSON body");
+        assert.equal(typeof route.fetch, "function", "route handler is a function");
+        routes.set(route.path, route);
+        return () => {
+          routes.delete(route.path);
+          disposedRoutes.push(route.path);
+        };
+      },
+    },
+  };
+  const services = { connection };
+  const workspaces = ["A", "B"].map((id) => ({ id, title: "项目", defaultEnvironmentId: id }));
+  services.workspaceRegistry = {
+    list: () => workspaces,
+    get: (id) => workspaces.find((item) => item.id === id),
+    environments: { mainDirectory: (id) => id === "A" ? fixture : cleanRoot },
+    resolveBySession: (id) => workspaces.find((item) => id === "session-" + item.id),
+    findByMainDirectory: async (cwd) => cwd === fixture ? [workspaces[0]] : [],
+  };
+  const fakeCtx = {
+    skills: {
+      register(skill) {
+        registered.skills.push(skill);
+        return () => {
+          disposed.skill = true;
+        };
+      },
+    },
+    tools: {
+      register(tool) {
+        registered.tools.push(tool);
+        return () => {
+          disposed.tool = true;
+          unregisteredTools.push(tool.name);
+        };
+      },
+    },
+    workingDirectory: {
+      async ensure(agent, signal) {
+        ensureCalls += 1;
+        ensured = { agent, signal };
+        return fixture;
+      },
+    },
+    storageDomain: {
+      open(spec) {
+        return (spec.name === "work_artifact_organizer" ? storage : scopedStorage).service.open(spec);
+      },
+    },
+    get(name) {
+      return services[name];
+    },
+    inject(deps, callback) {
+      registered.injects.push([...deps]);
+      if (deps.every((dep) => services[dep] !== undefined)) return callback(fakeCtx);
+      return undefined;
+    },
+    effect(fn, label) {
+      registered.effects.push({ label, dispose: fn() });
+    },
+  };
+
+  plugin.apply(fakeCtx);
+
+  assert.equal(registered.skills.length, 1, "one skill registered");
+  const skill = registered.skills[0];
+  assert.equal(skill.metadata.version, packageJson.version);
+  assert.match(skill.content, /work_artifact_audit/);
+  assert.equal(skill.name, "work-artifact-organizer");
+  assert.ok(skill.description.length > 0, "skill description is non-empty");
+  assert.ok(skill.content.length > 0 && !skill.content.startsWith("---"), "frontmatter stripped from content");
+  assert.equal(skill.resourceBase.kind, "directory");
+  assert.equal(skill.resourceBase.path, skillDir);
+  assert.ok(existsSync(join(skillDir, "SKILL.md")));
+  assert.ok(existsSync(join(skillDir, "scripts", "audit.py")));
+  assert.ok(readFileSync(join(skillDir, "SKILL.md"), "utf8").startsWith("---"), "bundled SKILL.md keeps frontmatter");
+
+  assert.equal(registered.tools.length, 2, "two tools registered");
+  const tool = registered.tools.find((entry) => entry.name === "work_artifact_audit");
+  const categoriesTool = registered.tools.find((entry) => entry.name === "work_artifact_categories");
+  assert.ok(tool, "work_artifact_audit is registered");
+  assert.ok(categoriesTool, "work_artifact_categories is registered");
+  assert.equal(tool.name, "work_artifact_audit");
+  assert.equal(tool.parameters.type, "object");
+  assert.equal(tool.parameters.properties.root.type, "string");
+  assert.equal(tool.output.schema.type, "object");
+  assert.equal(tool.output.schema.additionalProperties, false);
+  for (const key of tool.output.schema.required) {
+    assert.ok(key in tool.output.schema.properties, `required output field ${key} is declared`);
+  }
+  assert.equal(typeof tool.output.render, "function");
+
+  const fakeAgent = { id: "agent-verify" };
+  const fakeSignal = new AbortController().signal;
+
+  const result = await tool.execute({}, { agent: fakeAgent, signal: fakeSignal });
+  assert.equal(ensureCalls, 1);
+  assert.equal(ensured.agent, fakeAgent);
+  assert.equal(ensured.signal, fakeSignal);
+  assert.equal(result.root, resolve(fixture));
+  assert.equal(result.index, resolve(fixture, "工作区目录.md"));
+  assert.equal(result.validPaths, 4);
+  assert.deepEqual(plugin.auditWorkspace(fixture), result, "sync API matches async DSH tool");
+  const abort = new AbortController();
+  const pendingAudit = tool.execute({ root: fixture }, { signal: abort.signal });
+  abort.abort();
+  await assert.rejects(pendingAudit, { name: "AbortError" });
+  assert.equal(result.invalidLinks, 2);
+  assert.equal(result.invalidLinkPaths.length, 2);
+  assert.deepEqual(result.inPlace, ["原位目录"]);
+  assert.equal(result.report, expectedReport);
+  assert.deepEqual(tool.output.render({}, result), [{ type: "text", text: expectedReport }]);
+
+  const relativeResult = await tool.execute({ root: "." }, { agent: fakeAgent, signal: fakeSignal });
+  assert.equal(relativeResult.root, resolve(fixture));
+  assert.equal(ensureCalls, 2);
+
+  const absoluteResult = await tool.execute({ root: fixture }, {});
+  assert.equal(absoluteResult.root, resolve(fixture));
+  assert.equal(ensureCalls, 2, "absolute root does not need the session directory");
+
+  // Clean workspace: no findings, no broken links.
+  const cleanResult = await tool.execute({ root: cleanRoot }, {});
+  assert.equal(cleanResult.root, resolve(cleanRoot));
+  assert.equal(cleanResult.index, resolve(cleanRoot, "工作区目录.md"));
+  assert.equal(cleanResult.validPaths, 0);
+  assert.equal(cleanResult.invalidLinks, 0);
+  assert.deepEqual(cleanResult.invalidLinkPaths, []);
+  assert.deepEqual(cleanResult.manualReview, []);
+  assert.deepEqual(cleanResult.skippedLinks, []);
+  assert.deepEqual(cleanResult.inPlace, []);
+  assert.deepEqual(cleanResult.categoryLooseFiles, []);
+  assert.deepEqual(cleanResult.unlistedProjects, []);
+  assert.equal(cleanResult.report, "有效路径 0，失效链接 0");
+
+  // Error branches: bad arguments and bad roots.
+  await assert.rejects(() => tool.execute({ root: 42 }, {}), /root must be a string/);
+  await assert.rejects(() => tool.execute([], {}), /arguments must be an object/);
+  await assert.rejects(() => tool.execute({ root: emptyRoot }, {}), /找不到工作区目录\.md/);
+  await assert.rejects(
+    () => tool.execute({ root: join(fixture, "不存在的工作区") }, {}),
+    /工作区根目录不存在或不是目录/,
+  );
+  await assert.rejects(
+    () => tool.execute({ root: join(fixture, "工作区目录.md") }, {}),
+    /工作区根目录不存在或不是目录/,
+  );
+  assert.equal(ensureCalls, 2, "absolute roots and rejected arguments never resolve the session directory");
+
+  let cleanReport = cleanResult.report;
+  assert.equal(snapshot(fixture), before, "audit must not modify the workspace");
+  assert.equal(readFileSync(cleanIndexPath, "utf8"), cleanIndex, "audit must not modify the clean workspace");
+
+  const normalize = (text) => (text ?? "").replace(/\r\n/g, "\n").trimEnd();
+  let pythonNote = "skipped (python not on PATH)";
+  const pythonRun = spawnSync(
+    "python",
+    ["-X", "utf8", join(skillDir, "scripts", "audit.py")],
+    { cwd: fixture, encoding: "utf8" },
+  );
+  if (pythonRun.error?.code === "ENOENT") {
+    // Python is optional: the plugin tool itself runs on Node only.
+  } else {
+    assert.equal(pythonRun.error, undefined, "python audit.py ran without spawn errors");
+    assert.equal(pythonRun.status, 1, "audit.py exits 1 because the fixture has intentional broken links");
+    assert.equal(normalize(pythonRun.stdout), result.report, "JS audit matches audit.py output");
+    const cleanPython = spawnSync(
+      "python",
+      ["-X", "utf8", join(skillDir, "scripts", "audit.py")],
+      { cwd: cleanRoot, encoding: "utf8" },
+    );
+    assert.equal(cleanPython.error, undefined, "python audit.py ran on the clean workspace");
+    assert.equal(cleanPython.status, 0, "audit.py exits 0 on the clean workspace");
+    assert.equal(normalize(cleanPython.stdout), cleanReport, "JS audit matches audit.py on the clean workspace");
+    pythonNote = "exit 1 on intentional broken links, exit 0 on clean workspace; both outputs match";
+  }
+
+  // Enhanced audit: project-level category inference + Windows case-insensitive dedupe/coverage.
+  mkdirSync(join(extraRoot, "无顶链分类", "子项目A"), { recursive: true });
+  mkdirSync(join(extraRoot, "无顶链分类", "子项目B"), { recursive: true });
+  writeFileSync(join(extraRoot, "无顶链分类", "散件.md"), "# 散件\n");
+  mkdirSync(join(extraRoot, "原位目录"), { recursive: true });
+  writeFileSync(join(extraRoot, "原位目录", "文件.txt"), "原位\n");
+  mkdirSync(join(extraRoot, "CaseCat", "ProjA"), { recursive: true });
+  const extraIndexLines = [
+    "\uFEFF# 增强审计夹具",
+    "[子项目A](无顶链分类/子项目A/)",
+    "[原位文件](原位目录/文件.txt)",
+    ...(process.platform === "win32"
+      ? ["[小写重复](casecat/proja/)", "[原始大小写](CaseCat/ProjA/)"]
+      : ["[原始大小写](CaseCat/ProjA/)"]),
+    "",
+  ];
+  writeFileSync(join(extraRoot, "工作区目录.md"), extraIndexLines.join("\n"), "utf8");
+  const extraResult = await tool.execute({ root: extraRoot }, {});
+  assert.equal(extraResult.validPaths, 3, "case-insensitive duplicate links count once");
+  assert.equal(extraResult.invalidLinks, 0);
+  assert.deepEqual(extraResult.inPlace, ["原位目录"], "two-segment file link does not turn dir into category");
+  assert.deepEqual(extraResult.categoryLooseFiles, [p("无顶链分类", "散件.md")]);
+  assert.deepEqual(extraResult.unlistedProjects, [p("无顶链分类", "子项目B")]);
+  if (pythonRun.error?.code !== "ENOENT") {
+    const extraPython = spawnSync(
+      "python",
+      ["-X", "utf8", join(skillDir, "scripts", "audit.py")],
+      { cwd: extraRoot, encoding: "utf8" },
+    );
+    assert.equal(extraPython.status, 0);
+    assert.equal(normalize(extraPython.stdout), extraResult.report, "enhanced audit matches audit.py");
+  }
+
+  // -------------------------------------------------------------------------
+  // Category definitions: assistant tool, HTTP routes, validation, persistence
+  // -------------------------------------------------------------------------
+
+  assert.equal(categoriesTool.parameters.type, "object");
+  assert.deepEqual(categoriesTool.parameters.properties, {});
+  assert.equal(categoriesTool.parameters.additionalProperties, false);
+  assert.match(categoriesTool.description, /Read-only/);
+  assert.match(categoriesTool.description, /分类定义工作台/);
+  assert.equal(categoriesTool.output.schema.type, "object");
+  assert.equal(categoriesTool.output.schema.additionalProperties, false);
+  assert.ok(categoriesTool.output.schema.required.includes("fallbackCategory"));
+  assert.ok(!categoriesTool.output.schema.required.includes("fallbackDescription"));
+  assert.equal(typeof categoriesTool.output.render, "function");
+
+  assert.equal("DEFAULT_CATEGORIES" in categoryStoreModule, false, "no fixed default taxonomy is shipped");
+  assert.equal("FALLBACK_CATEGORY_DESCRIPTION" in categoryStoreModule, false);
+  assert.equal(categoryStoreModule.FALLBACK_CATEGORY_NAME, "其他");
+  assert.equal(categoryStoreModule.validateCategoryName("99_其他"), "99_其他");
+  assert.equal(categoryStoreModule.validateCategoryName("01_文档与办公"), "01_文档与办公");
+  assert.equal(storage.openCalls, 0, "activation and audits do not touch category storage");
+  const emptyToolResult = await categoriesTool.execute({}, {});
+  assert.deepEqual(emptyToolResult, { categories: [], fallbackCategory: "其他" });
+  let categoryText = categoriesTool.output.render({}, emptyToolResult)[0].text;
+  assert.match(categoryText, /当前没有已保存的一级分类/);
+  assert.match(categoryText, /只读查看工作区/);
+  assert.match(categoryText, /按本次成果内容临时设置一级分类/);
+  assert.match(categoryText, /不必照搬固定模板/);
+  assert.match(categoryText, /不要自动把临时分类写回工作台/);
+  assert.match(categoryText, /备份\\其他\\/);
+
+  assert.equal(storage.openCalls, 1, "category domain opens once on first use");
+  const categorySpec = storage.specs[0];
+  assert.equal(categorySpec.name, "work_artifact_organizer");
+  assert.equal(categorySpec.version, 1);
+  assert.deepEqual(Object.keys(categorySpec.tables), ["categories"]);
+  assert.equal(typeof categorySpec.tables.categories.valueSchema.parse, "function");
+  assert.equal(categorySpec.global, undefined, "category domain keeps no preset/global state");
+  assert.equal(storage.getGlobal(), undefined);
+  assert.deepEqual(storage.records(), [], "opening the empty dimension creates no categories");
+  assert.ok(storage.tableNames.every((name) => name === "categories"));
+  assert.deepEqual(registered.injects, [["workspaceRegistry"], ["connection"]]);
+  assert.equal(routes.size, 5, "five category routes are registered");
+  assert.deepEqual([...routes.keys()].sort(), [
+    "/api/work-artifact-organizer/categories/copy-shared",
+    "/api/work-artifact-organizer/categories/create",
+    "/api/work-artifact-organizer/categories/delete",
+    "/api/work-artifact-organizer/categories/list",
+    "/api/work-artifact-organizer/categories/update",
+  ]);
+
+  async function callCategoryRoute(routeName, payload, rawBody = undefined) {
+    const path = `/api/work-artifact-organizer/categories/${routeName}`;
+    const route = routes.get(path);
+    assert.ok(route, `route is registered: ${path}`);
+    const init = {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+    };
+    if (rawBody !== undefined) init.body = rawBody;
+    else if (payload !== undefined) init.body = JSON.stringify(payload);
+    const response = await route.fetch(new Request(`http://dsh.test${path}`, init));
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const body = await response.json();
+    assert.equal(typeof body.ok, "boolean");
+    return { status: response.status, body };
+  }
+
+  let response = await callCategoryRoute("list", {});
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { ok: true, categories: [] });
+  response = await callCategoryRoute("list", undefined, "");
+  assert.equal(response.status, 200, "empty POST body is treated as {} for list");
+  assert.deepEqual(response.body, { ok: true, categories: [] });
+  assert.deepEqual(storage.records(), [], "listing a fresh workbench does not write defaults");
+
+  // Reference-workspace names are ordinary user choices, not hidden built-ins.
+  response = await callCategoryRoute("create", {
+    name: "99_其他",
+    description: "参照示例中的名称，但由用户主动保存时允许使用。",
+  });
+  assert.equal(response.status, 200);
+  const referenceNamedCategory = response.body.category;
+  assert.equal(referenceNamedCategory.name, "99_其他");
+  response = await callCategoryRoute("list", {});
+  assert.deepEqual(response.body.categories, [referenceNamedCategory]);
+  response = await callCategoryRoute("delete", { id: referenceNamedCategory.id });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.categories, []);
+  let toolResult = await categoriesTool.execute({}, {});
+  assert.deepEqual(toolResult, { categories: [], fallbackCategory: "其他" });
+  categoryText = categoriesTool.output.render({}, toolResult)[0].text;
+  assert.match(categoryText, /当前没有已保存的一级分类/);
+  assert.ok(categoryText.includes("备份\\其他\\"), "empty-state guidance falls back to 其他");
+  assert.deepEqual(storage.records(), [], "deleting user categories does not trigger automatic creation");
+
+  response = await callCategoryRoute("create", {
+    name: " 学习与课程 ",
+    description: " 用于验证的分类说明 ",
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ok, true);
+  const studyCategory = response.body.category;
+  assert.equal(studyCategory.name, "学习与课程");
+  assert.equal(studyCategory.description, "用于验证的分类说明");
+  assert.deepEqual(Object.keys(studyCategory).sort(), ["description", "id", "name"]);
+  assert.ok(typeof studyCategory.id === "string" && studyCategory.id.length > 0);
+  assert.deepEqual(response.body.categories, [studyCategory]);
+
+  response = await callCategoryRoute("create", {
+    name: "Study",
+    description: "English study notes",
+  });
+  assert.equal(response.status, 200);
+  const studyEnglishCategory = response.body.category;
+  assert.deepEqual(response.body.categories, [studyCategory, studyEnglishCategory]);
+
+  response = await callCategoryRoute("create", { name: "  study ", description: "重复名称" });
+  assert.equal(response.status, 409);
+  assert.equal(response.body.error.code, "duplicate_name");
+  assert.equal(response.body.error.field, "name");
+
+  for (const reservedName of ["其他", " 其他 "]) {
+    response = await callCategoryRoute("create", { name: reservedName, description: "保留名称" });
+    assert.equal(response.status, 400);
+    assert.equal(response.body.error.code, "reserved_name");
+    assert.equal(response.body.error.field, "name");
+  }
+
+  for (const [payload, code, field] of [
+    [{ name: "   ", description: "说明" }, "empty_name", "name"],
+    [{ name: "有效名称", description: "   " }, "empty_description", "description"],
+    [{ name: "A".repeat(121), description: "说明" }, "name_too_long", "name"],
+    [{ name: "A/B", description: "说明" }, "invalid_name", "name"],
+    [{ name: "A\u007fB", description: "说明" }, "invalid_name", "name"],
+    [{ name: "CON", description: "说明" }, "invalid_name", "name"],
+    [{ name: ".git", description: "说明" }, "invalid_name", "name"],
+    [{ name: "AGENTS.md", description: "说明" }, "invalid_name", "name"],
+    [{ name: "工作区目录.md", description: "说明" }, "invalid_name", "name"],
+  ]) {
+    response = await callCategoryRoute("create", payload);
+    assert.equal(response.status, 400, `validation status for ${code}`);
+    assert.equal(response.body.error.code, code);
+    assert.equal(response.body.error.field, field);
+  }
+
+  response = await callCategoryRoute("create", undefined, "{not json");
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error.code, "bad_json");
+  response = await callCategoryRoute("create", undefined, "[]");
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error.code, "invalid_input");
+  response = await callCategoryRoute("create", undefined, "null");
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error.code, "invalid_input");
+
+  response = await callCategoryRoute("update", {
+    id: studyCategory.id,
+    name: "学习与课程",
+    description: "更新后的分类说明",
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.category.id, studyCategory.id);
+  assert.equal(response.body.category.description, "更新后的分类说明");
+  assert.deepEqual(
+    response.body.categories.map((category) => category.id),
+    [studyCategory.id, studyEnglishCategory.id],
+    "updating a category preserves creation order",
+  );
+
+  response = await callCategoryRoute("update", {
+    id: studyEnglishCategory.id,
+    name: "学习与课程",
+    description: "重复名称",
+  });
+  assert.equal(response.status, 409);
+  assert.equal(response.body.error.code, "duplicate_name");
+
+  response = await callCategoryRoute("update", {
+    id: "missing-id",
+    name: "不存在",
+    description: "不会创建",
+  });
+  assert.equal(response.status, 404);
+  assert.equal(response.body.error.code, "not_found");
+
+  response = await callCategoryRoute("update", { name: "缺少 ID", description: "说明" });
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error.code, "invalid_input");
+  assert.equal(response.body.error.field, "id");
+
+  response = await callCategoryRoute("delete", { id: "missing-id" });
+  assert.equal(response.status, 404);
+  assert.equal(response.body.error.code, "not_found");
+
+  response = await callCategoryRoute("delete", {});
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error.code, "invalid_input");
+  assert.equal(response.body.error.field, "id");
+
+  toolResult = await categoriesTool.execute({}, {});
+  assert.deepEqual(toolResult, {
+    categories: [
+      { name: "学习与课程", description: "更新后的分类说明" },
+      { name: "Study", description: "English study notes" },
+    ],
+    fallbackCategory: "其他",
+  });
+  categoryText = categoriesTool.output.render({}, toolResult)[0].text;
+  assert.match(categoryText, /- 学习与课程：更新后的分类说明/);
+  assert.match(categoryText, /- Study：English study notes/);
+  assert.ok(categoryText.includes("「其他」"));
+
+  // Serialized mutations: two concurrent same-name creates yield one 409.
+  storage.setPutDelay(15);
+  const [concurrentA, concurrentB] = await Promise.all([
+    callCategoryRoute("create", { name: "并发分类", description: "并发写入 A" }),
+    callCategoryRoute("create", { name: "并发分类", description: "并发写入 B" }),
+  ]);
+  storage.setPutDelay(0);
+  assert.deepEqual([concurrentA.status, concurrentB.status].sort((a, b) => a - b), [200, 409]);
+  const concurrentWinner = concurrentA.status === 200 ? concurrentA : concurrentB;
+  const concurrentLoser = concurrentA.status === 409 ? concurrentA : concurrentB;
+  assert.equal(concurrentLoser.body.error.code, "duplicate_name");
+  const concurrentCategory = concurrentWinner.body.category;
+  assert.equal(concurrentCategory.name, "并发分类");
+
+  // Storage write/delete failures surface as 503 without corrupting the list.
+  storage.setFailPut(true);
+  response = await callCategoryRoute("create", { name: "保存失败分类", description: "不会保存" });
+  storage.setFailPut(false);
+  assert.equal(response.status, 503);
+  assert.equal(response.body.error.code, "storage_unavailable");
+  toolResult = await categoriesTool.execute({}, {});
+  assert.deepEqual(
+    toolResult.categories.map((category) => category.name),
+    ["学习与课程", "Study", "并发分类"],
+  );
+
+  storage.setFailDelete(true);
+  response = await callCategoryRoute("delete", { id: studyEnglishCategory.id });
+  storage.setFailDelete(false);
+  assert.equal(response.status, 503);
+  assert.equal(response.body.error.code, "storage_unavailable");
+  toolResult = await categoriesTool.execute({}, {});
+  assert.deepEqual(
+    toolResult.categories.map((category) => category.name),
+    ["学习与课程", "Study", "并发分类"],
+    "failed delete leaves the category intact",
+  );
+
+  response = await callCategoryRoute("delete", { id: studyEnglishCategory.id });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ok, true);
+  assert.deepEqual(
+    response.body.categories.map((category) => category.name),
+    ["学习与课程", "并发分类"],
+  );
+
+  response = await callCategoryRoute("delete", { id: studyEnglishCategory.id });
+  assert.equal(response.status, 404);
+  assert.equal(response.body.error.code, "not_found");
+
+  response = await callCategoryRoute("list", {});
+  assert.equal(response.status, 200);
+  const finalCategories = response.body.categories;
+  assert.deepEqual(finalCategories.map((category) => category.name), ["学习与课程", "并发分类"]);
+  toolResult = await categoriesTool.execute({}, {});
+  assert.deepEqual(
+    toolResult.categories,
+    finalCategories.map((category) => ({ name: category.name, description: category.description })),
+  );
+  assert.equal(storage.records().length, 2, "only the two surviving categories remain stored");
+
+  const scansBeforeChoices = storage.scans;
+  const choices = await callCategoryRoute("list", { includeWorkspaces: true });
+  assert.equal(storage.scans, scansBeforeChoices + 1, "list with includeWorkspaces scans shared table only once");
+  assert.equal(choices.body.sharedCount, finalCategories.length);
+  assert.deepEqual(choices.body.workspaces.map(({ id, path, categoryCount }) => [id, path, categoryCount]), [
+    ["A", fixture, 0],
+    ["B", cleanRoot, 0],
+  ]);
+  const originalMainDirectory = services.workspaceRegistry.environments.mainDirectory;
+  services.workspaceRegistry.environments.mainDirectory = () => undefined;
+  const safeChoices = await callCategoryRoute("list", { includeWorkspaces: true });
+  services.workspaceRegistry.environments.mainDirectory = originalMainDirectory;
+  assert.equal(safeChoices.status, 200);
+  assert.deepEqual(safeChoices.body.workspaces.map((item) => item.path), ["", ""]);
+  const sessionRules = async (id) => (await categoriesTool.execute({}, {
+    agent: { session: { header: { id: "session-" + id } } }, signal: fakeSignal,
+  })).categories;
+  assert.deepEqual(await sessionRules("A"), toolResult.categories, "empty workspace inherits shared rules");
+  const workspaceRule = { name: "学习与课程", description: "A 专用" };
+  const first = await callCategoryRoute("create", { workspaceId: "A", ...workspaceRule });
+  assert.equal(first.status, 200);
+  const firstId = first.body.category.id;
+  assert.deepEqual(await sessionRules("A"), [workspaceRule]);
+  assert.deepEqual(await sessionRules("B"), toolResult.categories);
+  assert.deepEqual(await sessionRules("unbound"), [workspaceRule], "unbound session matches unique main directory");
+  const second = await callCategoryRoute("create", { workspaceId: "B", ...workspaceRule, description: "B 专用" });
+  assert.equal(second.status, 200);
+  assert.equal((await sessionRules("B"))[0].description, "B 专用");
+  assert.equal((await callCategoryRoute("create", { workspaceId: "A", ...workspaceRule })).status, 409);
+  for (const action of ["update", "delete"]) {
+    assert.equal((await callCategoryRoute(action, { workspaceId: "B", id: firstId, ...workspaceRule })).status, 404);
+    assert.equal((await callCategoryRoute(action, { id: firstId, ...workspaceRule })).status, 404);
+  }
+  assert.equal((await callCategoryRoute("create", { workspaceId: "gone", ...workspaceRule })).status, 404);
+  assert.equal((await callCategoryRoute("list", { workspaceId: null })).status, 400);
+  workspaces[0].title = "重命名";
+  assert.deepEqual(await sessionRules("A"), [workspaceRule]);
+  scopedStorage.setFailPut(true);
+  const edit = { workspaceId: "A", ...workspaceRule, id: firstId, description: "更新 A" };
+  assert.equal((await callCategoryRoute("update", edit)).status, 503);
+  assert.deepEqual(await sessionRules("A"), [workspaceRule]);
+  scopedStorage.setFailPut(false);
+  assert.equal((await callCategoryRoute("update", edit)).status, 200);
+  assert.equal((await sessionRules("A"))[0].description, "更新 A");
+  assert.equal((await callCategoryRoute("delete", { workspaceId: "A", id: firstId })).status, 200);
+  assert.deepEqual(await sessionRules("A"), toolResult.categories, "last deletion returns to shared");
+  assert.equal((await sessionRules("B"))[0].description, "B 专用");
+  assert.deepEqual((await callCategoryRoute("list", {})).body.categories, finalCategories);
+
+  // copy-shared route: validation, atomic copy, summary counts, and clean rollback.
+  assert.equal((await callCategoryRoute("copy-shared", { workspaceId: "" })).status, 400);
+  assert.equal((await callCategoryRoute("copy-shared", { workspaceId: "B" })).status, 409);
+  const copied = await callCategoryRoute("copy-shared", { workspaceId: "A" });
+  assert.equal(copied.status, 200);
+  assert.deepEqual(
+    copied.body.categories.map(({ name, description }) => ({ name, description })),
+    finalCategories.map(({ name, description }) => ({ name, description })),
+  );
+  assert.ok(
+    copied.body.categories.every((item) => !finalCategories.some((shared) => shared.id === item.id)),
+    "copied workspace categories receive independent IDs",
+  );
+  const summaryAfterCopy = await callCategoryRoute("list", { includeWorkspaces: true });
+  assert.equal(summaryAfterCopy.body.sharedCount, 2);
+  assert.deepEqual(summaryAfterCopy.body.workspaces.map((item) => item.categoryCount), [2, 1]);
+  for (const item of copied.body.categories) {
+    assert.equal((await callCategoryRoute("delete", { workspaceId: "A", id: item.id })).status, 200);
+  }
+  assert.deepEqual(await sessionRules("A"), toolResult.categories);
+
+  // Direct store failure branches (outside the live plugin instance).
+  const failingOpenStore = categoryStoreModule.createCategoryStore({
+    open() {
+      return Promise.reject(new Error("simulated storage outage"));
+    },
+  });
+  await assert.rejects(
+    () => failingOpenStore.list(),
+    (error) => error instanceof categoryStoreModule.CategoryError
+      && error.code === "storage_unavailable"
+      && error.status === 503,
+  );
+  await failingOpenStore.close();
+  const missingStorageStore = categoryStoreModule.createCategoryStore(undefined);
+  await assert.rejects(
+    () => missingStorageStore.list(),
+    (error) => error instanceof categoryStoreModule.CategoryError && error.code === "storage_unavailable",
+  );
+  await missingStorageStore.close();
+
+  // No automatic presets: empty domains stay empty, user choices persist.
+  const emptyStorage = createFakeStorageDomain();
+  const emptyStore = categoryStoreModule.createCategoryStore(emptyStorage.service);
+  const concurrentLists = await Promise.all([emptyStore.list(), emptyStore.list(), emptyStore.list()]);
+  assert.deepEqual(concurrentLists, [[], [], []]);
+  assert.equal(emptyStorage.records().length, 0, "concurrent first reads create no default categories");
+  assert.equal(emptyStorage.getGlobal(), undefined, "no initialization marker is written");
+  assert.equal(emptyStorage.specs[0].global, undefined, "spec declares no global preset state");
+  const beforeCreate = emptyStorage.scans;
+  const chosenCategory = await emptyStore.create({
+    name: "按本次内容确定的主题",
+    description: "用户认可后可在工作台保存，不是插件预置。",
+  });
+  assert.equal(emptyStorage.records().length, 1);
+  assert.equal(emptyStorage.scans, beforeCreate + 1, "create reads only one snapshot");
+  emptyStorage.setFailPut(true);
+  const unchanged = await emptyStore.update({ ...chosenCategory.category, name: " 按本次内容确定的主题 " });
+  assert.deepEqual(unchanged, chosenCategory, "normalized no-op updates avoid storage writes");
+  emptyStorage.setFailPut(false);
+  const beforeUpdate = emptyStorage.scans;
+  await emptyStore.update({ ...chosenCategory.category, description: "更新说明" });
+  assert.equal(emptyStorage.scans, beforeUpdate + 1, "update reads only one snapshot");
+  await emptyStore.remove(chosenCategory.category.id);
+  assert.deepEqual(await emptyStore.list(), [], "deleting all user categories leaves no defaults behind");
+  await emptyStore.close();
+  const reopenedEmptyStore = categoryStoreModule.createCategoryStore(emptyStorage.service);
+  assert.deepEqual(await reopenedEmptyStore.list(), [], "empty workbench stays empty after reopening");
+  assert.equal(emptyStorage.records().length, 0);
+  await reopenedEmptyStore.close();
+
+  // Existing saved categories are preserved as-is, without mixing in any default taxonomy.
+  const legacyRecord = { id: "legacy-id", name: "历史分类", description: "旧版本保存的分类", seq: 0 };
+  const legacyStorage = createFakeStorageDomain({ categories: [legacyRecord] });
+  const legacyStore = categoryStoreModule.createCategoryStore(legacyStorage.service);
+  assert.deepEqual(await legacyStore.list(), [legacyRecord]);
+  assert.equal(legacyStorage.records().length, 1, "saved categories are not mixed with defaults");
+  assert.equal(legacyStorage.getGlobal(), undefined);
+  await legacyStore.close();
+
+  const draining = createFakeStorageDomain();
+  const drainingStore = categoryStoreModule.createCategoryStore(draining.service);
+  await drainingStore.list();
+  draining.setPutDelay(10);
+  const write = drainingStore.create({ name: "待写入", description: "关闭前保存" });
+  await Promise.all([write, drainingStore.close()]);
+  assert.equal(draining.records().length, 1, "close waits for pending writes");
+  assert.equal(draining.closeCalls, 1);
+  const opensAfterClose = draining.openCalls;
+  await assert.rejects(
+    () => drainingStore.list(),
+    (error) => error instanceof categoryStoreModule.CategoryError && error.code === "storage_unavailable",
+  );
+  assert.equal(draining.openCalls, opensAfterClose, "closed store refuses to reopen domains");
+
+  // Unsorted workspace seq ordering + copyFromShared failure branches.
+  const copyStorage = createFakeStorageDomain();
+  const copyStore = categoryStoreModule.createCategoryStore(copyStorage.service);
+  await assert.rejects(
+    () => copyStore.copyFromShared("W"),
+    (error) => error instanceof categoryStoreModule.CategoryError && error.code === "shared_empty",
+  );
+  await copyStore.create({ name: "通用甲", description: "共享说明" });
+  copyStorage.setFailPut(true);
+  await assert.rejects(
+    () => copyStore.copyFromShared("W"),
+    (error) => error instanceof categoryStoreModule.CategoryError && error.code === "storage_unavailable",
+  );
+  copyStorage.setFailPut(false);
+  assert.deepEqual(await copyStore.list("W"), []);
+  await copyStore.close();
+
+  const unsortedWsStorage = createFakeStorageDomain();
+  const wsDomain = await unsortedWsStorage.service.open({ name: "seed", version: 1, tables: { workspaces: {} } });
+  await wsDomain.table("workspaces").put("W", [
+    { id: "s2", name: "第二项", description: "d2", seq: 5 },
+    { id: "s1", name: "第一项", description: "d1", seq: 1 },
+  ]);
+  await wsDomain.close();
+  const unsortedStore = categoryStoreModule.createCategoryStore(unsortedWsStorage.service);
+  assert.deepEqual((await unsortedStore.list("W")).map((item) => item.id), ["s1", "s2"]);
+  const appended = await unsortedStore.create({ name: "第三项", description: "d3" }, "W");
+  assert.equal(appended.category.seq, 6, "new workspace item gets strictly higher seq after sorting");
+  await unsortedStore.close();
+
+  // -------------------------------------------------------------------------
+  // Client module contract (VM smoke test: registration, exports, slots, locale)
+  // -------------------------------------------------------------------------
+
+  const clientPath = join(pluginRoot, "lib", "client.js");
+  const clientSource = readFileSync(clientPath, "utf8");
+  assert.match(
+    clientSource,
+    /const API_BASE = "api\/work-artifact-organizer\/categories"/,
+    "client API base matches the host route prefix",
+  );
+  let clientModuleDefinition = null;
+  vm.runInNewContext(
+    clientSource,
+    {
+      window: {
+        __ModuleLoader__: {
+          load(definition) {
+            clientModuleDefinition = definition;
+          },
+        },
+      },
+    },
+    { filename: clientPath },
+  );
+  assert.ok(clientModuleDefinition, "client bundle calls window.__ModuleLoader__.load");
+  assert.equal(clientModuleDefinition.id, "dsh-work-artifact-organizer");
+  assert.equal(typeof clientModuleDefinition.factory, "function");
+
+  const fakeReact = {
+    useMemo(factory) {
+      return factory();
+    },
+    createElement(type, props, ...children) {
+      return { type, props, children };
+    },
+    useEffect() {},
+    useRef(initial) {
+      return { current: initial };
+    },
+    useState(initial) {
+      return [typeof initial === "function" ? initial() : initial, () => {}];
+    },
+  };
+  const fakeReactDOM = {
+    createPortal(node, container) {
+      return { type: "portal", node, container };
+    },
+  };
+  const requiredModules = [];
+  const clientExports = clientModuleDefinition.factory((specifier) => {
+    requiredModules.push(specifier);
+    if (specifier === "react") return fakeReact;
+    if (specifier === "react-dom") return fakeReactDOM;
+    throw new Error(`unexpected client require: ${specifier}`);
+  });
+  assert.deepEqual(requiredModules, ["react", "react-dom"]);
+  assert.deepEqual([...clientExports.inject], ["slots", "locale"]);
+  assert.equal(typeof clientExports.apply, "function");
+
+  const clientEffects = [];
+  const clientLocales = new Map();
+  const clientSlotOwners = [];
+  const clientSlots = [];
+  clientExports.apply({
+    effect(fn, label) {
+      const dispose = fn();
+      clientEffects.push({ label, dispose });
+      return dispose;
+    },
+    locale: {
+      register(ns, dictionaries) {
+        clientLocales.set(ns, dictionaries);
+        return () => {
+          clientLocales.delete(ns);
+        };
+      },
+      bind(ns) {
+        return (key) => clientLocales.get(ns)?.zh?.[key] ?? key;
+      },
+    },
+    slots: {
+      inject(owner, callback) {
+        clientSlotOwners.push(owner);
+        return callback();
+      },
+      register(spec, component) {
+        clientSlots.push({ spec, component });
+        return () => {};
+      },
+    },
+  });
+  assert.deepEqual(clientSlotOwners, ["main", "sidebar.panellist"]);
+  assert.equal(clientSlots.length, 2);
+  const mainSlot = clientSlots.find((slot) => slot.spec.name === "main");
+  const sidebarSlot = clientSlots.find((slot) => slot.spec.name === "sidebar.panellist");
+  assert.equal(mainSlot?.spec.key, "work-artifact-organizer");
+  assert.equal(mainSlot?.spec.locale, "dsh-work-artifact-organizer");
+  assert.equal(typeof mainSlot?.component, "function");
+  assert.equal(sidebarSlot?.spec.id, "work-artifact-organizer");
+  assert.equal(sidebarSlot?.spec.order, 30);
+  assert.equal(sidebarSlot?.spec.locale, "dsh-work-artifact-organizer");
+  assert.equal(typeof sidebarSlot?.spec.label, "function");
+  assert.equal(sidebarSlot.spec.label(), "工作成果归档");
+  const clientDictionaries = clientLocales.get("dsh-work-artifact-organizer");
+  assert.ok(clientDictionaries?.zh && clientDictionaries?.en, "zh and en dictionaries registered");
+  assert.deepEqual(
+    Object.keys(clientDictionaries.zh).sort(),
+    Object.keys(clientDictionaries.en).sort(),
+    "zh and en dictionaries expose the same keys",
+  );
+  assert.equal(clientDictionaries.zh["nav.title"], "工作成果归档");
+  assert.equal(clientDictionaries.en["nav.title"], "Work Artifact Archive");
+  assert.match(clientDictionaries.zh["list.emptyNote"], /临时归类/);
+  assert.match(clientDictionaries.en["list.emptyNote"], /temporarily group/);
+  assert.ok(!("fallback.badge" in clientDictionaries.zh));
+  assert.doesNotMatch(clientSource, /99_其他/);
+  assert.doesNotMatch(clientSource, /is-fallback/);
+  assert.doesNotMatch(clientSource, /payload\.fallbackCategory/);
+  assert.doesNotMatch(clientSource, /\.wa-list-empty\b/, "unused legacy CSS removed");
+  assert.ok("workspace.copyShared" in clientDictionaries.zh);
+  assert.ok("loadError.backToShared" in clientDictionaries.zh);
+  assert.match(clientSource, /function requestCopyShared\(/);
+  assert.match(clientSource, /type:\s*"copyShared"/);
+  assert.match(clientDictionaries.zh["error.invalid_name"], /工作区保留名称/);
+  assert.match(clientDictionaries.en["error.invalid_name"], /workspace name/);
+  const renderedMain = mainSlot.component();
+  assert.equal(typeof renderedMain?.type, "function");
+  assert.equal(typeof renderedMain?.props?.t, "function");
+  assert.equal(renderedMain.type(renderedMain.props).props["aria-busy"], "true");
+  assert.equal(clientEffects.length, 1);
+  for (const effect of clientEffects) effect.dispose();
+  assert.equal(clientLocales.size, 0, "locale registration disposes cleanly");
+
+  // -------------------------------------------------------------------------
+  // Effect disposers, reload persistence, and route cleanup
+  // -------------------------------------------------------------------------
+
+  const effectLabels = registered.effects.map((effect) => effect.label);
+  assert.equal(registered.effects.length, 9);
+  assert.match(effectLabels[0], /register skill work-artifact-organizer/);
+  assert.match(effectLabels[1], /register tool work_artifact_audit/);
+  assert.ok(effectLabels.includes("dsh-work-artifact-organizer: close category store"));
+  assert.ok(effectLabels.some((label) => /register tool work_artifact_categories/.test(label)));
+  assert.equal(
+    effectLabels.filter((label) => /route \/api\/work-artifact-organizer\/categories\//.test(label)).length,
+    5,
+  );
+  assert.equal(routes.size, 5);
+  const disposals = registered.effects.map((effect) => effect.dispose());
+  await Promise.all(disposals.map((value) => Promise.resolve(value)));
+  assert.equal(disposed.skill, true);
+  assert.equal(disposed.tool, true);
+  assert.deepEqual([...unregisteredTools].sort(), ["work_artifact_audit", "work_artifact_categories"]);
+  assert.equal(routes.size, 0, "route disposers unregister every route");
+  assert.equal(disposedRoutes.length, 5);
+  assert.equal(storage.closeCalls, 1, "plugin disposal closes the category domain");
+  assert.equal(scopedStorage.closeCalls, 1);
+  const reloadedScopes = categoryStoreModule.createCategoryStore(scopedStorage.service);
+  assert.equal((await reloadedScopes.list("B"))[0].description, "B 专用");
+  assert.deepEqual(await reloadedScopes.list("A"), []);
+  await reloadedScopes.close();
+  console.log("✓ workspace selection, session and directory matching, isolation, persistence and fallback");
+
+  // Reopening with the same medium returns the persisted definitions.
+  const reloadedStore = categoryStoreModule.createCategoryStore(storage.service);
+  const reloadedRecords = await reloadedStore.list();
+  assert.deepEqual(
+    reloadedRecords.map(categoryStoreModule.publicCategory),
+    finalCategories,
+    "saved categories survive plugin reload",
+  );
+  assert.equal(storage.openCalls, 2);
+  await reloadedStore.close();
+  assert.equal(storage.closeCalls, 2);
+
+  console.log(
+    `✓ manifest: engines.dsh ${packageJson.engines.dsh}; exports and ${packageJson.files.length} files entries resolve`,
+  );
+  console.log(
+    `✓ metadata: zh + en title/description/meta.detail; single-image detail docs in the package; ` +
+      `icon.svg ${iconSize} bytes; preview.svg ${statSync(previewPath).size} bytes (640×360, self-contained, text-free)`,
+  );
+  console.log(
+    "✓ plugin module: dsh-work-artifact-organizer " +
+      "(inject: skills, tools, workingDirectory, storageDomain; optional connection via inject)",
+  );
+  console.log("✓ skill registered: work-artifact-organizer (resourceBase → skill/work-artifact-organizer)");
+  console.log("✓ tools registered: work_artifact_audit, work_artifact_categories");
+  console.log(
+    `✓ audit report matches expected fixture output (${result.validPaths} valid paths, ${result.invalidLinks} broken links)`,
+  );
+  console.log(
+    `✓ linked-entry branch: ${symlinkCreated ? "linked category entry reported as skipped, not followed" : symlinkNote}`,
+  );
+  console.log("✓ clean workspace: empty finding lists and \"有效路径 0，失效链接 0\" report");
+  console.log("✓ error branches: non-object arguments, non-string root, missing index, missing root, root-is-file");
+  console.log(`✓ python audit.py parity: ${pythonNote}`);
+  console.log("✓ read-only guarantee: fixture unchanged before/after audit");
+  console.log(
+    `✓ categories tool: adaptive empty guidance, user-saved definitions and creation-order output ` +
+      `(${finalCategories.length} saved, fallback «其他»)`,
+  );
+  console.log(
+    "✓ categories API: list/create/update/delete, validation branches, duplicate-name 409, " +
+      "serialized concurrent creates, storage failures as 503",
+  );
+  console.log(
+    "✓ categories persistence: no automatic presets, empty state stays empty, deleted categories stay deleted, " +
+      "saved definitions preserved across reload",
+  );
+  console.log(
+    "✓ client bundle: window.__ModuleLoader__ contract, react/react-dom requires, zh+en dictionaries, " +
+      "main + sidebar.panellist slots",
+  );
+  console.log("✓ disposers: skill, both tools, category domain, five routes, and locale registration clean up");
+
+} finally {
+  for (const dir of [fixture, cleanRoot, emptyRoot, extraRoot]) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}

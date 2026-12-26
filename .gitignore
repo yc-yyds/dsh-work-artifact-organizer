@@ -1,0 +1,17 @@
+# Local archives, acceptance evidence and rollback audit records
+/备份/
+/真机验收-*/
+/GPT-Workspace-回滚核对*
+
+# Local working records and design notes
+/优化记录.md
+/工作区分类记录.md
+/screenshots/
+/docs/superpowers/
+
+# Dependencies and build artifacts
+node_modules/
+*.tgz
+*.log
+.DS_Store
+Thumbs.db
