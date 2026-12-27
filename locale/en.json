@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Work artifact organizer",
-    "description": "The assistant archives finished work by topic in the current working folder under 备份. Open More → Work Artifact Archive to manage shared or workspace rules, set a fallback category and preview JSON imports or export your rules. Select a workspace to search projects, copy paths and check for broken links, loose files and unlisted projects. The workbench leaves existing files in place.",
+    "description": "The assistant archives finished work by topic under the configured archive folder (default: 备份). Open More → Work Artifact Archive to manage shared or workspace rules, customize the archive folder and index file name, set a fallback category, and preview JSON imports or export your rules. Select a workspace to browse and sort projects, inspect direct files, copy index links or fix prompts, and run read-only index checks or reorganization dry-run plans. The workbench leaves existing files in place.",
     "detail": "docs/DETAIL.md"
   }
 }

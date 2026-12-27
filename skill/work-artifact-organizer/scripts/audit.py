@@ -1,14 +1,26 @@
 """从工作区根目录运行，仅检查根目录和分类的直接子项。"""
 from pathlib import Path
 from urllib.parse import unquote
+import argparse
 import os
 import re
 
 is_win = os.name == "nt"
 norm_key = (lambda value: value.lower()) if is_win else (lambda value: value)
 
+parser = argparse.ArgumentParser(add_help=True)
+parser.add_argument("--index", default=os.environ.get("WORK_ARTIFACT_INDEX", "工作区目录.md"))
+parser.add_argument("--backup-dir", default=os.environ.get("WORK_ARTIFACT_BACKUP_DIR", "备份"))
+args, _unknown = parser.parse_known_args()
+
 root = Path.cwd()
-index = root / "工作区目录.md"
+index_name = args.index.strip() or "工作区目录.md"
+backup_dir_name = args.backup_dir.strip() or "备份"
+index = root / index_name
+skip_root_names = {norm_key(name) for name in (".git", "AGENTS.md", index.name)}
+external_uri = re.compile(r"^(?:#|(?:https?|mailto|tel|ftps?|data):)", re.IGNORECASE)
+
+
 def linked(path):
     return path.is_symlink() or path.is_junction()
 
@@ -24,7 +36,7 @@ def index_links(text):
         if marker:
             fence = marker[1]
             continue
-        if re.match(r"^(?: {4}|\t)", line) and not re.match(r"[-*+]\s", line.lstrip()):
+        if re.match(r"^(?: {4}|\t)", line) and not re.match(r"(?:[-*+]|\d+[.)])\s", line.lstrip()):
             continue
         line = re.sub(r"(\x60+).*?\1", "", line)
         start = line.find("](")
@@ -54,7 +66,7 @@ def index_links(text):
                         href = re.sub(r"\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\))$", "", line[begin:i].strip())
                         href = re.sub(r"^<(.+)>$", r"\1", href)
                         href = re.sub(r"\\([()])", r"\1", href)
-                        if href and not href.lower().startswith(("#", "https:", "http:")):
+                        if href and not external_uri.match(href):
                             yield href
                         break
                 i += 1
@@ -64,18 +76,7 @@ def index_links(text):
 if any(linked(p) for p in [*reversed(index.parents), index]) or not index.is_file():
     raise SystemExit("索引不存在、不是普通文件或路径含链接，已停止读取。")
 content = index.read_text(encoding="utf-8-sig")
-categories = {
-    norm_key(name)
-    for name in (
-        # 内置兜底和旧版分类名；临时或自定义分类由索引中的目录链接自动识别。
-        "学习与课程",
-        "校园事务",
-        "工具与维护",
-        "网页与动画",
-        "together work",
-        "其他",
-    )
-}
+categories = set()
 links = set()
 covered_projects = set()
 errors = 0
@@ -107,10 +108,11 @@ for href in index_links(content):
         covered_projects.add(norm_key(str(Path(*path.parts[:2]))))
 
 ignored = {"node_modules", "__pycache__", "dist", "build", "coverage", "tmp", "temp", "venv"}
+is_archive_root = norm_key(root.name) == norm_key(backup_dir_name)
 for folder in sorted(root.iterdir(), key=lambda p: norm_key(p.name).encode("utf-16-be", "surrogatepass")):
-    if folder.name in {".git", "AGENTS.md", index.name}:
+    if norm_key(folder.name) in skip_root_names:
         continue
-    if root.name == "备份" and not folder.name.startswith(".") and folder.name.lower() not in ignored:
+    if is_archive_root and not folder.name.startswith(".") and folder.name.lower() not in ignored:
         categories.add(norm_key(folder.name))
     if folder.is_symlink() or folder.is_junction() or norm_key(folder.name) not in categories or not folder.is_dir():
         print("原位保留，核对用途", folder.name)

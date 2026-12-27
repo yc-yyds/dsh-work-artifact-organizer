@@ -4,6 +4,30 @@
 
 > 版本说明：1.5.0 是 1.5 工作台的本地构建验收版本号，未单独公开发布；公开的 1.5.1 包含该轮 1.5 工作台功能。
 
+## [1.6.0] - 2026-12-26
+
+### 新增
+
+- **只读干跑整理计划工具 `work_artifact_plan_reorg`**：验证相对路径、拦截符号链接/目录联接、检测源缺失/目标冲突/同批次目标碰撞，并计算就绪文件的 SHA-256 哈希；严格只读，绝不移动或修改文件。
+- **可配置归档目录与索引文件名**：在「规则设置」中支持按通用或工作区专属范围自定义 `backupDir`（默认 `备份`）和 `indexFile`（默认 `工作区目录.md`），支持工作区继承与重置；`work_artifact_categories`、`work_artifact_audit` 和工作台扫描同步生效；`audit.py` 新增可选 `--index` / `--backup-dir` 参数。
+- **归档成果与目录体检增强**：项目卡片支持按分类独立分页、按修改时间/名称/收录状态排序，并可只读展开直接子文件列表（最多 50 项，附大小与总量）；目录体检页新增「复制待补索引 Markdown」和「复制修复提示词」按钮，一键桥接回助手会话。
+- **双语模型引导**：`work_artifact_categories` 输出末尾附加英文摘要，`SKILL.md` 新增 `English Reference (International Workspaces)` 章节。
+
+### 变更
+
+- **移除个人遗留硬编码**：移除 `BASE_CATEGORIES` 的 6 个旧版分类名；分类改为仅从索引链接与归档根目录识别；技能元数据 `origin` 改为 `bundled`。
+- **清理仓库与发行元数据**：将历史记录迁至 `docs/notes/`，解除 `备份/` 追踪（保留本地磁盘文件），简化 `.gitignore`；补齐 `package.json` 的 `author`、`repository`、`homepage`、`bugs`、`keywords`。
+- **解耦 API 与拆分组件**：`/archive` 路由不再借用分类响应结构返回空 `categories`/`revision`/`fallbackId`；`lib/client.js` 保持单文件免构建，拆分为 `useArchiveScan`、`WorkspaceHeader`、`CategoryList`、`CategoryForm`、`ArchivePanel`、`AuditPanel`、`RulesPanel` 等组件。
+- **静态类型与测试框架**：`lib/category-store.js` 和 `lib/index.js` 增加 `// @ts-check` 与 JSDoc 类型注释；`scripts/verify.mjs` 迁移至零依赖 `node:test`（`npm run verify`）并统一清理全部临时目录。
+
+### 修复
+
+- 修复缩进有序列表（`    1. [项](...)` / `\t2) [项](...)`）中的链接被审计误判为代码块而跳过的问题（Node 与 `audit.py` 同步修复）。
+- 修复 `mailto:`、`tel:`、`ftp:`、`ftps:`、`data:` 等非 HTTP URI 被误报为失效链接的问题（Node 与 `audit.py` 同步修复）。
+- 修复 Windows 下根目录保留名 `.git`/`AGENTS.md`/索引文件大小写敏感导致误报原位保留项的问题。
+- 修复「分类管理」存在未保存草稿时切换顶部 Tab 未弹窗提醒的问题，并在 Tab 上显示未保存圆点提示。
+- 修复 `domain.global` 缺失时调用全局快照/设置写入可能抛出 `TypeError` 返回 500 的防御缺口，统一返回 `503 storage_unavailable`。
+
 ## [1.5.1] - 2026-12-26
 
 ### 新增

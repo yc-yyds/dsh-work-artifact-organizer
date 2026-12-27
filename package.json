@@ -1,7 +1,28 @@
 {
   "name": "dsh-work-artifact-organizer",
-  "version": "1.5.1",
-  "description": "DeepSeek Harness plugin that registers the work-artifact-organizer skill, read-only archive browsing and audits, and workspace category rules with JSON import and export.",
+  "version": "1.6.0",
+  "description": "DeepSeek Harness plugin that registers the work-artifact-organizer skill, read-only archive browsing, audits and reorganization planning, and workspace category rules with JSON import and export.",
+  "author": "yc-yyds",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yc-yyds/dsh-work-artifact-organizer.git"
+  },
+  "homepage": "https://github.com/yc-yyds/dsh-work-artifact-organizer#readme",
+  "bugs": {
+    "url": "https://github.com/yc-yyds/dsh-work-artifact-organizer/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis",
+    "work-artifact",
+    "artifact-organizer",
+    "workspace",
+    "archive",
+    "markdown-index",
+    "audit"
+  ],
   "type": "module",
   "main": "./lib/index.js",
   "exports": {
@@ -29,7 +50,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "verify": "node scripts/verify.mjs"
+    "verify": "node --test scripts/verify.mjs"
   },
   "dsh": {
     "client": {
