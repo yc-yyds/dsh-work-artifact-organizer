@@ -125,6 +125,7 @@ dsh-work-artifact-organizer/
 │  └─ scripts/audit.py   # 手动复查用的只读审计脚本
 ├─ scripts/verify.mjs    # 自检：清单、元数据、注册契约、审计等价、分类 CRUD、持久化与工具/客户端契约
 ├─ README.md
+├─ CHANGELOG.md          # 版本变更记录
 └─ LICENSE
 ```
 

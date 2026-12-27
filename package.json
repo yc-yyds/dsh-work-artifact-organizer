@@ -25,6 +25,7 @@
     "skill/work-artifact-organizer/scripts/audit.py",
     "scripts/verify.mjs",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
