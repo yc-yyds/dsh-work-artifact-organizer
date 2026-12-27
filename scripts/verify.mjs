@@ -270,6 +270,9 @@ const fixture = mkdtempSync(join(tmpdir(), "work-artifact-organizer-"));
 const cleanRoot = mkdtempSync(join(tmpdir(), "work-artifact-organizer-clean-"));
 const emptyRoot = mkdtempSync(join(tmpdir(), "work-artifact-organizer-empty-"));
 const extraRoot = mkdtempSync(join(tmpdir(), "work-artifact-organizer-extra-"));
+const autoBackupRoot = mkdtempSync(join(tmpdir(), "work-artifact-organizer-auto-backup-"));
+const autoRootRoot = mkdtempSync(join(tmpdir(), "work-artifact-organizer-auto-root-"));
+const autoNoneRoot = mkdtempSync(join(tmpdir(), "work-artifact-organizer-auto-none-"));
 try {
   mkdirSync(join(fixture, ".git"));
   mkdirSync(join(fixture, "原位目录"));
@@ -317,6 +320,42 @@ try {
   const cleanIndex = "\uFEFF# 干净目录\n";
   const cleanIndexPath = join(cleanRoot, "工作区目录.md");
   writeFileSync(cleanIndexPath, cleanIndex, "utf8");
+
+  // Read-only auto-category discovery fixtures.
+  mkdirSync(join(autoBackupRoot, "备份", "重点分类", "项目"), { recursive: true });
+  mkdirSync(join(autoBackupRoot, "备份", "备份专属"), { recursive: true });
+  mkdirSync(join(autoBackupRoot, "根目录分类"), { recursive: true });
+  writeFileSync(join(autoBackupRoot, "工作区目录.md"), "# 根目录\n[根目录分类](根目录分类/)\n", "utf8");
+  writeFileSync(
+    join(autoBackupRoot, "备份", "工作区目录.md"),
+    [
+      "# 备份目录",
+      "[重点分类](重点分类/)",
+      "[备份专属](备份专属/)",
+      "[已列项目](重点分类/项目/)",
+      "[失效目录](不存在/)",
+      "[外链](https://example.com/)",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  for (const category of ["01_文档与办公", "02_教程与学习", "99_其他"]) {
+    mkdirSync(join(autoRootRoot, category), { recursive: true });
+  }
+  writeFileSync(
+    join(autoRootRoot, "工作区目录.md"),
+    [
+      "\uFEFF# 工作区目录",
+      "## [01_文档与办公](01_文档与办公/)",
+      "## [02_教程与学习](02_教程与学习/)",
+      "## [99_其他](99_其他/)",
+      "[未建目录](未建/)",
+      "[目录内文件](01_文档与办公/说明.md)",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  mkdirSync(join(autoNoneRoot, "未索引分类"), { recursive: true });
 
   const expectedLines = [
     `失效 ${p("学习与课程", "已列项目", "报告.docx")}`,
@@ -599,18 +638,36 @@ try {
   assert.equal("DEFAULT_CATEGORIES" in categoryStoreModule, false, "no fixed default taxonomy is shipped");
   assert.equal("FALLBACK_CATEGORY_DESCRIPTION" in categoryStoreModule, false);
   assert.equal(categoryStoreModule.FALLBACK_CATEGORY_NAME, "其他");
+  const DEFAULT_CATEGORY_ID = categoryStoreModule.DEFAULT_CATEGORY_ID;
+  const DEFAULT_CATEGORY_DESCRIPTION = categoryStoreModule.DEFAULT_CATEGORY_DESCRIPTION;
+  assert.equal(typeof DEFAULT_CATEGORY_ID, "string");
+  assert.equal(DEFAULT_CATEGORY_DESCRIPTION, "暂时无法归入其他分类的成果，或不确定归属的成果。");
+  const defaultCategory = { id: DEFAULT_CATEGORY_ID, name: "其他", description: DEFAULT_CATEGORY_DESCRIPTION };
+  const defaultToolCategory = { name: "其他", description: DEFAULT_CATEGORY_DESCRIPTION };
   assert.equal(categoryStoreModule.validateCategoryName("99_其他"), "99_其他");
   assert.equal(categoryStoreModule.validateCategoryName("01_文档与办公"), "01_文档与办公");
+  assert.equal(categoryStoreModule.validateCategoryName("其他"), "其他", "其他 is editable, not reserved");
   assert.equal(storage.openCalls, 0, "activation and audits do not touch category storage");
   const emptyToolResult = await categoriesTool.execute({}, {});
-  assert.deepEqual(emptyToolResult, { categories: [], fallbackCategory: "其他" });
+  assert.deepEqual(emptyToolResult, {
+    categories: [defaultToolCategory],
+    fallbackCategory: "其他",
+    customized: false,
+  });
   let categoryText = categoriesTool.output.render({}, emptyToolResult)[0].text;
-  assert.match(categoryText, /当前没有已保存的一级分类/);
+  assert.match(categoryText, /默认分类/);
   assert.match(categoryText, /只读查看工作区/);
-  assert.match(categoryText, /按本次成果内容临时设置一级分类/);
-  assert.match(categoryText, /不必照搬固定模板/);
+  assert.match(categoryText, /一级目录/);
+  assert.match(categoryText, /按本次成果内容临时归类/);
   assert.match(categoryText, /不要自动把临时分类写回工作台/);
   assert.match(categoryText, /备份\\其他\\/);
+  const deletedDefaultText = categoriesTool.output.render({}, {
+    categories: [],
+    fallbackCategory: "其他",
+    customized: false,
+  })[0].text;
+  assert.match(deletedDefaultText, /当前没有已保存的一级分类/);
+  assert.doesNotMatch(deletedDefaultText, /只有内置默认分类/);
 
   assert.equal(storage.openCalls, 1, "category domain opens once on first use");
   const categorySpec = storage.specs[0];
@@ -618,9 +675,10 @@ try {
   assert.equal(categorySpec.version, 1);
   assert.deepEqual(Object.keys(categorySpec.tables), ["categories"]);
   assert.equal(typeof categorySpec.tables.categories.valueSchema.parse, "function");
-  assert.equal(categorySpec.global, undefined, "category domain keeps no preset/global state");
-  assert.equal(storage.getGlobal(), undefined);
-  assert.deepEqual(storage.records(), [], "opening the empty dimension creates no categories");
+  assert.equal(typeof categorySpec.global?.schema?.parse, "function", "seeding marker has a strict schema");
+  assert.deepEqual(categorySpec.global.initial, { seeded: false });
+  assert.deepEqual(storage.getGlobal(), { seeded: true });
+  assert.deepEqual(storage.records(), [{ ...defaultCategory, seq: 0 }]);
   assert.ok(storage.tableNames.every((name) => name === "categories"));
   assert.deepEqual(registered.injects, [["workspaceRegistry"], ["connection"]]);
   assert.equal(routes.size, 5, "five category routes are registered");
@@ -651,11 +709,16 @@ try {
 
   let response = await callCategoryRoute("list", {});
   assert.equal(response.status, 200);
-  assert.deepEqual(response.body, { ok: true, categories: [] });
+  assert.deepEqual(response.body, {
+    ok: true,
+    customized: false,
+    autoCategories: [],
+    categories: [defaultCategory],
+  });
   response = await callCategoryRoute("list", undefined, "");
   assert.equal(response.status, 200, "empty POST body is treated as {} for list");
-  assert.deepEqual(response.body, { ok: true, categories: [] });
-  assert.deepEqual(storage.records(), [], "listing a fresh workbench does not write defaults");
+  assert.deepEqual(response.body.categories, [defaultCategory]);
+  assert.deepEqual(storage.records(), [{ ...defaultCategory, seq: 0 }], "repeated listing seeds only once");
 
   // Reference-workspace names are ordinary user choices, not hidden built-ins.
   response = await callCategoryRoute("create", {
@@ -666,16 +729,42 @@ try {
   const referenceNamedCategory = response.body.category;
   assert.equal(referenceNamedCategory.name, "99_其他");
   response = await callCategoryRoute("list", {});
-  assert.deepEqual(response.body.categories, [referenceNamedCategory]);
+  assert.deepEqual(response.body.categories, [defaultCategory, referenceNamedCategory]);
+  assert.equal(response.body.customized, true);
   response = await callCategoryRoute("delete", { id: referenceNamedCategory.id });
   assert.equal(response.status, 200);
-  assert.deepEqual(response.body.categories, []);
+  assert.deepEqual(response.body.categories, [defaultCategory]);
+  assert.equal(response.body.customized, false);
   let toolResult = await categoriesTool.execute({}, {});
-  assert.deepEqual(toolResult, { categories: [], fallbackCategory: "其他" });
+  assert.deepEqual(toolResult, {
+    categories: [defaultToolCategory],
+    fallbackCategory: "其他",
+    customized: false,
+  });
   categoryText = categoriesTool.output.render({}, toolResult)[0].text;
-  assert.match(categoryText, /当前没有已保存的一级分类/);
+  assert.match(categoryText, /默认分类/);
   assert.ok(categoryText.includes("备份\\其他\\"), "empty-state guidance falls back to 其他");
-  assert.deepEqual(storage.records(), [], "deleting user categories does not trigger automatic creation");
+  assert.deepEqual(storage.records(), [{ ...defaultCategory, seq: 0 }], "deleting a user category keeps the default");
+
+  // The built-in default is an ordinary editable category and never resurrects once deleted.
+  response = await callCategoryRoute("update", {
+    id: DEFAULT_CATEGORY_ID,
+    name: "其他",
+    description: "用户修改过的兜底分类说明",
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.category.description, "用户修改过的兜底分类说明");
+  assert.equal(response.body.customized, true);
+  toolResult = await categoriesTool.execute({}, {});
+  assert.equal(toolResult.customized, true);
+  assert.equal(toolResult.categories[0].description, "用户修改过的兜底分类说明");
+  response = await callCategoryRoute("update", {
+    id: DEFAULT_CATEGORY_ID,
+    name: "其他",
+    description: DEFAULT_CATEGORY_DESCRIPTION,
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.customized, false, "restoring the built-in definition clears customized");
 
   response = await callCategoryRoute("create", {
     name: " 学习与课程 ",
@@ -688,7 +777,8 @@ try {
   assert.equal(studyCategory.description, "用于验证的分类说明");
   assert.deepEqual(Object.keys(studyCategory).sort(), ["description", "id", "name"]);
   assert.ok(typeof studyCategory.id === "string" && studyCategory.id.length > 0);
-  assert.deepEqual(response.body.categories, [studyCategory]);
+  assert.deepEqual(response.body.categories, [defaultCategory, studyCategory]);
+  assert.equal(response.body.customized, true);
 
   response = await callCategoryRoute("create", {
     name: "Study",
@@ -696,17 +786,17 @@ try {
   });
   assert.equal(response.status, 200);
   const studyEnglishCategory = response.body.category;
-  assert.deepEqual(response.body.categories, [studyCategory, studyEnglishCategory]);
+  assert.deepEqual(response.body.categories, [defaultCategory, studyCategory, studyEnglishCategory]);
 
   response = await callCategoryRoute("create", { name: "  study ", description: "重复名称" });
   assert.equal(response.status, 409);
   assert.equal(response.body.error.code, "duplicate_name");
   assert.equal(response.body.error.field, "name");
 
-  for (const reservedName of ["其他", " 其他 "]) {
-    response = await callCategoryRoute("create", { name: reservedName, description: "保留名称" });
-    assert.equal(response.status, 400);
-    assert.equal(response.body.error.code, "reserved_name");
+  for (const duplicateBuiltin of ["其他", " 其他 "]) {
+    response = await callCategoryRoute("create", { name: duplicateBuiltin, description: "重复的默认分类名称" });
+    assert.equal(response.status, 409);
+    assert.equal(response.body.error.code, "duplicate_name");
     assert.equal(response.body.error.field, "name");
   }
 
@@ -747,7 +837,7 @@ try {
   assert.equal(response.body.category.description, "更新后的分类说明");
   assert.deepEqual(
     response.body.categories.map((category) => category.id),
-    [studyCategory.id, studyEnglishCategory.id],
+    [DEFAULT_CATEGORY_ID, studyCategory.id, studyEnglishCategory.id],
     "updating a category preserves creation order",
   );
 
@@ -784,10 +874,12 @@ try {
   toolResult = await categoriesTool.execute({}, {});
   assert.deepEqual(toolResult, {
     categories: [
+      defaultToolCategory,
       { name: "学习与课程", description: "更新后的分类说明" },
       { name: "Study", description: "English study notes" },
     ],
     fallbackCategory: "其他",
+    customized: true,
   });
   categoryText = categoriesTool.output.render({}, toolResult)[0].text;
   assert.match(categoryText, /- 学习与课程：更新后的分类说明/);
@@ -817,7 +909,7 @@ try {
   toolResult = await categoriesTool.execute({}, {});
   assert.deepEqual(
     toolResult.categories.map((category) => category.name),
-    ["学习与课程", "Study", "并发分类"],
+    ["其他", "学习与课程", "Study", "并发分类"],
   );
 
   storage.setFailDelete(true);
@@ -828,7 +920,7 @@ try {
   toolResult = await categoriesTool.execute({}, {});
   assert.deepEqual(
     toolResult.categories.map((category) => category.name),
-    ["学习与课程", "Study", "并发分类"],
+    ["其他", "学习与课程", "Study", "并发分类"],
     "failed delete leaves the category intact",
   );
 
@@ -837,7 +929,7 @@ try {
   assert.equal(response.body.ok, true);
   assert.deepEqual(
     response.body.categories.map((category) => category.name),
-    ["学习与课程", "并发分类"],
+    ["其他", "学习与课程", "并发分类"],
   );
 
   response = await callCategoryRoute("delete", { id: studyEnglishCategory.id });
@@ -847,13 +939,23 @@ try {
   response = await callCategoryRoute("list", {});
   assert.equal(response.status, 200);
   const finalCategories = response.body.categories;
-  assert.deepEqual(finalCategories.map((category) => category.name), ["学习与课程", "并发分类"]);
+  assert.deepEqual(finalCategories.map((category) => category.name), ["其他", "学习与课程", "并发分类"]);
   toolResult = await categoriesTool.execute({}, {});
   assert.deepEqual(
     toolResult.categories,
     finalCategories.map((category) => ({ name: category.name, description: category.description })),
   );
-  assert.equal(storage.records().length, 2, "only the two surviving categories remain stored");
+  assert.equal(storage.records().length, 3, "the seeded default plus the two surviving categories remain stored");
+
+  const freshWorkspaceList = await callCategoryRoute("list", { workspaceId: "A" });
+  assert.equal(freshWorkspaceList.status, 200);
+  assert.deepEqual(freshWorkspaceList.body.categories, [], "a workspace without own rules saves no categories");
+  assert.equal(freshWorkspaceList.body.customized, true, "customized shared rules still count when inherited");
+  assert.deepEqual(
+    freshWorkspaceList.body.autoCategories,
+    ["学习与课程", "自定义区"],
+    "the page receives existing first-level workspace folders from the root index",
+  );
 
   const scansBeforeChoices = storage.scans;
   const choices = await callCategoryRoute("list", { includeWorkspaces: true });
@@ -918,8 +1020,8 @@ try {
     "copied workspace categories receive independent IDs",
   );
   const summaryAfterCopy = await callCategoryRoute("list", { includeWorkspaces: true });
-  assert.equal(summaryAfterCopy.body.sharedCount, 2);
-  assert.deepEqual(summaryAfterCopy.body.workspaces.map((item) => item.categoryCount), [2, 1]);
+  assert.equal(summaryAfterCopy.body.sharedCount, 3);
+  assert.deepEqual(summaryAfterCopy.body.workspaces.map((item) => item.categoryCount), [3, 1]);
   for (const item of copied.body.categories) {
     assert.equal((await callCategoryRoute("delete", { workspaceId: "A", id: item.id })).status, 200);
   }
@@ -945,20 +1047,25 @@ try {
   );
   await missingStorageStore.close();
 
-  // No automatic presets: empty domains stay empty, user choices persist.
+  // Seeding is lazy, once, and survives concurrent first reads.
   const emptyStorage = createFakeStorageDomain();
   const emptyStore = categoryStoreModule.createCategoryStore(emptyStorage.service);
   const concurrentLists = await Promise.all([emptyStore.list(), emptyStore.list(), emptyStore.list()]);
-  assert.deepEqual(concurrentLists, [[], [], []]);
-  assert.equal(emptyStorage.records().length, 0, "concurrent first reads create no default categories");
-  assert.equal(emptyStorage.getGlobal(), undefined, "no initialization marker is written");
-  assert.equal(emptyStorage.specs[0].global, undefined, "spec declares no global preset state");
+  assert.deepEqual(concurrentLists, [
+    [{ ...defaultCategory, seq: 0 }],
+    [{ ...defaultCategory, seq: 0 }],
+    [{ ...defaultCategory, seq: 0 }],
+  ]);
+  assert.equal(emptyStorage.records().length, 1, "concurrent first reads seed one default category");
+  assert.deepEqual(emptyStorage.getGlobal(), { seeded: true }, "seeding marker is persisted");
+  assert.equal(typeof emptyStorage.specs[0].global?.schema?.parse, "function");
+  assert.deepEqual(emptyStorage.specs[0].global.initial, { seeded: false });
   const beforeCreate = emptyStorage.scans;
   const chosenCategory = await emptyStore.create({
     name: "按本次内容确定的主题",
     description: "用户认可后可在工作台保存，不是插件预置。",
   });
-  assert.equal(emptyStorage.records().length, 1);
+  assert.equal(emptyStorage.records().length, 2, "seed marker prevents a second default on later writes");
   assert.equal(emptyStorage.scans, beforeCreate + 1, "create reads only one snapshot");
   emptyStorage.setFailPut(true);
   const unchanged = await emptyStore.update({ ...chosenCategory.category, name: " 按本次内容确定的主题 " });
@@ -968,12 +1075,44 @@ try {
   await emptyStore.update({ ...chosenCategory.category, description: "更新说明" });
   assert.equal(emptyStorage.scans, beforeUpdate + 1, "update reads only one snapshot");
   await emptyStore.remove(chosenCategory.category.id);
-  assert.deepEqual(await emptyStore.list(), [], "deleting all user categories leaves no defaults behind");
+  assert.deepEqual(await emptyStore.list(), [{ ...defaultCategory, seq: 0 }], "deleting a user category keeps the default");
+  await emptyStore.remove(DEFAULT_CATEGORY_ID);
+  assert.deepEqual(await emptyStore.list(), [], "deleting the default leaves the workbench empty");
   await emptyStore.close();
   const reopenedEmptyStore = categoryStoreModule.createCategoryStore(emptyStorage.service);
-  assert.deepEqual(await reopenedEmptyStore.list(), [], "empty workbench stays empty after reopening");
+  assert.deepEqual(await reopenedEmptyStore.list(), [], "deleted categories are not recreated after reopening");
   assert.equal(emptyStorage.records().length, 0);
+  const readded = await reopenedEmptyStore.create({ name: "其他", description: "用户主动重新添加的兜底分类" });
+  assert.equal(readded.category.name, "其他", "其他 can be recreated after the user deletes it");
+  assert.notEqual(readded.category.id, DEFAULT_CATEGORY_ID, "a recreated category is an ordinary user record");
+  await reopenedEmptyStore.remove(readded.category.id);
+  assert.deepEqual(await reopenedEmptyStore.list(), []);
   await reopenedEmptyStore.close();
+
+  // Failed initialization writes do not leave a false seeded marker behind.
+  const globalFailStorage = createFakeStorageDomain();
+  const globalFailStore = categoryStoreModule.createCategoryStore(globalFailStorage.service);
+  globalFailStorage.setFailGlobal(true);
+  await assert.rejects(
+    () => globalFailStore.list(),
+    (error) => error instanceof categoryStoreModule.CategoryError && error.code === "storage_unavailable",
+  );
+  globalFailStorage.setFailGlobal(false);
+  assert.deepEqual(await globalFailStore.list(), [{ ...defaultCategory, seq: 0 }]);
+  assert.equal(globalFailStorage.records().length, 1, "retry does not duplicate the default record");
+  assert.deepEqual(globalFailStorage.getGlobal(), { seeded: true });
+  await globalFailStore.close();
+  const seedWriteStorage = createFakeStorageDomain();
+  const seedWriteStore = categoryStoreModule.createCategoryStore(seedWriteStorage.service);
+  seedWriteStorage.failPutOn(1);
+  await assert.rejects(
+    () => seedWriteStore.list(),
+    (error) => error instanceof categoryStoreModule.CategoryError && error.code === "storage_unavailable",
+  );
+  seedWriteStorage.failPutOn(0);
+  assert.deepEqual(await seedWriteStore.list(), [{ ...defaultCategory, seq: 0 }]);
+  assert.equal(seedWriteStorage.records().length, 1);
+  await seedWriteStore.close();
 
   // Existing saved categories are preserved as-is, without mixing in any default taxonomy.
   const legacyRecord = { id: "legacy-id", name: "历史分类", description: "旧版本保存的分类", seq: 0 };
@@ -981,7 +1120,7 @@ try {
   const legacyStore = categoryStoreModule.createCategoryStore(legacyStorage.service);
   assert.deepEqual(await legacyStore.list(), [legacyRecord]);
   assert.equal(legacyStorage.records().length, 1, "saved categories are not mixed with defaults");
-  assert.equal(legacyStorage.getGlobal(), undefined);
+  assert.deepEqual(legacyStorage.getGlobal(), { seeded: true });
   await legacyStore.close();
 
   const draining = createFakeStorageDomain();
@@ -990,7 +1129,7 @@ try {
   draining.setPutDelay(10);
   const write = drainingStore.create({ name: "待写入", description: "关闭前保存" });
   await Promise.all([write, drainingStore.close()]);
-  assert.equal(draining.records().length, 1, "close waits for pending writes");
+  assert.equal(draining.records().length, 2, "close waits for pending writes");
   assert.equal(draining.closeCalls, 1);
   const opensAfterClose = draining.openCalls;
   await assert.rejects(
@@ -1002,6 +1141,8 @@ try {
   // Unsorted workspace seq ordering + copyFromShared failure branches.
   const copyStorage = createFakeStorageDomain();
   const copyStore = categoryStoreModule.createCategoryStore(copyStorage.service);
+  const copyDefault = (await copyStore.list())[0];
+  await copyStore.remove(copyDefault.id);
   await assert.rejects(
     () => copyStore.copyFromShared("W"),
     (error) => error instanceof categoryStoreModule.CategoryError && error.code === "shared_empty",
@@ -1028,6 +1169,15 @@ try {
   const appended = await unsortedStore.create({ name: "第三项", description: "d3" }, "W");
   assert.equal(appended.category.seq, 6, "new workspace item gets strictly higher seq after sorting");
   await unsortedStore.close();
+
+  // Auto-category discovery is read-only and prefers the backup index.
+  const autoBackupBefore = snapshot(autoBackupRoot);
+  assert.deepEqual(plugin.discoverWorkspaceCategories(autoBackupRoot), ["重点分类", "备份专属"]);
+  assert.equal(snapshot(autoBackupRoot), autoBackupBefore, "auto-category discovery never writes");
+  assert.deepEqual(plugin.discoverWorkspaceCategories(autoRootRoot), ["01_文档与办公", "02_教程与学习", "99_其他"]);
+  assert.deepEqual(plugin.discoverWorkspaceCategories(autoNoneRoot), []);
+  assert.deepEqual(plugin.discoverWorkspaceCategories(join(autoRootRoot, "不存在")), []);
+  assert.equal(typeof plugin.discoverWorkspaceCategories(""), "object");
 
   // -------------------------------------------------------------------------
   // Client module contract (VM smoke test: registration, exports, slots, locale)
@@ -1145,6 +1295,15 @@ try {
   assert.match(clientDictionaries.zh["list.emptyNote"], /临时归类/);
   assert.match(clientDictionaries.en["list.emptyNote"], /temporarily group/);
   assert.ok(!("fallback.badge" in clientDictionaries.zh));
+  assert.ok(!("error.reserved_name" in clientDictionaries.zh), "其他 is no longer a reserved-name error");
+  assert.ok(!clientDictionaries.zh["form.nameHint"].includes("不能使用内置兜底名称"), "name hint allows editing 其他");
+  assert.ok("auto.heading" in clientDictionaries.zh);
+  assert.ok("auto.saveRule" in clientDictionaries.zh);
+  assert.ok("auto.description" in clientDictionaries.zh);
+  assert.ok("workspace.defaultHint" in clientDictionaries.zh);
+  assert.ok("workspace.defaultHint" in clientDictionaries.en);
+  assert.match(clientSource, /autoCategories/);
+  assert.match(clientSource, /wa-auto-section/);
   assert.doesNotMatch(clientSource, /99_其他/);
   assert.doesNotMatch(clientSource, /is-fallback/);
   assert.doesNotMatch(clientSource, /payload\.fallbackCategory/);
@@ -1229,7 +1388,7 @@ try {
   console.log(`✓ python audit.py parity: ${pythonNote}`);
   console.log("✓ read-only guarantee: fixture unchanged before/after audit");
   console.log(
-    `✓ categories tool: adaptive empty guidance, user-saved definitions and creation-order output ` +
+    `✓ categories tool: default 其他, customized flag, adaptive guidance, saved definitions and creation-order output ` +
       `(${finalCategories.length} saved, fallback «其他»)`,
   );
   console.log(
@@ -1237,8 +1396,8 @@ try {
       "serialized concurrent creates, storage failures as 503",
   );
   console.log(
-    "✓ categories persistence: no automatic presets, empty state stays empty, deleted categories stay deleted, " +
-      "saved definitions preserved across reload",
+    "✓ categories persistence: default seeding, legacy preservation, deleted categories stay deleted, " +
+      "retryable initialization, saved definitions preserved across reload",
   );
   console.log(
     "✓ client bundle: window.__ModuleLoader__ contract, react/react-dom requires, zh+en dictionaries, " +

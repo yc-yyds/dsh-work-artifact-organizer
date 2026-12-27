@@ -1,6 +1,6 @@
 {
   "name": "dsh-work-artifact-organizer",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "DeepSeek Harness plugin that registers the work-artifact-organizer skill, a read-only workspace audit tool, and a category-definition workbench.",
   "type": "module",
   "main": "./lib/index.js",
