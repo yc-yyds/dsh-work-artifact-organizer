@@ -4,6 +4,18 @@
 
 > 版本说明：1.5.0 是 1.5 工作台的本地构建验收版本号，未单独公开发布；公开的 1.5.1 包含该轮 1.5 工作台功能。
 
+## [1.7.0] - 2026-12-26
+
+### 新增
+
+- **助手自主分类自动保存为正式规则**：新增工具 `work_artifact_save_categories`。当工作台生效规则尚未自定义（空列表或只有未修改的默认「其他」）时，助手把本次确定的一级分类（不含兜底分类）提交后，自动保留兜底分类并写入正式分类规则；返回 `saved`、`savedTo`（`workspace`/`shared`）、`added`、`categories`、`fallbackCategory`、`customized`、`backupDir`、`indexFile`。下次归档可直接沿用，工作台立即可见。
+- **分类存储新增 `adoptCategories`**：工作区尚无专属规则时保存为该工作区的独立规则，不影响共享规则；没有会话工作区时保存到通用规则。已有自定义规则（含继承的通用规则）时以 `409 rules_customized` 拒绝覆盖或追加；输入校验失败不写入，存储失败返回 `503 storage_unavailable`。
+
+### 变更
+
+- **技能与界面引导更新**：`skill/work-artifact-organizer/SKILL.md` 中英文步骤补充在写入归档前或同时调用 `work_artifact_save_categories` 保存分类；被拒绝时重读 `work_artifact_categories` 遵循已有规则，存储失败不阻塞归档。工作台默认提示与空状态文案同步改为说明自主分类会自动保存为正式规则。
+- **版本与测试**：版本号升至 `1.7.0`（`package.json`、`lib/client.js` 的 `CLIENT_VERSION`）；`scripts/verify.mjs` 新增 `adoptCategories` 存储层测试与保存工具运行时测试，断言数量更新为 4 个工具、13 个 disposer。
+
 ## [1.6.0] - 2026-12-26
 
 ### 新增

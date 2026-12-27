@@ -199,7 +199,7 @@ const categoryStoreModule = await import(pathToFileURL(join(pluginRoot, "lib", "
 describe("manifest, metadata, and artwork", () => {
   it("declares valid package metadata, exports, files, and release fields", () => {
     assert.equal(packageJson.name, "dsh-work-artifact-organizer");
-    assert.equal(packageJson.version, "1.6.0");
+    assert.equal(packageJson.version, "1.7.0");
     assert.equal(packageJson.type, "module");
     assert.equal(packageJson.author, "yc-yyds");
     assert.equal(packageJson.repository?.type, "git");
@@ -543,10 +543,103 @@ describe("category store, settings, and global defense", () => {
     await assert.rejects(() => failingStore.list(), (e) => e instanceof CategoryError && e.status === 503);
     await failingStore.close();
   });
+
+  it("adopts assistant categories only when rules are uncustomized and preserves the fallback", async () => {
+    const {
+      createCategoryStore,
+      CategoryError,
+      isDefaultOnly,
+    } = categoryStoreModule;
+    const shared = createFakeStorageDomain();
+    const ws = createFakeStorageDomain();
+    const settings = createFakeStorageDomain();
+    const router = {
+      open(spec) {
+        if (spec.name === "work_artifact_organizer") return shared.service.open(spec);
+        if (spec.name === "work_artifact_organizer_settings") return settings.service.open(spec);
+        return ws.service.open(spec);
+      },
+    };
+    const store = createCategoryStore(router);
+
+    // Workspace without own rules inherits the default-only shared rules, then saves locally.
+    const wsSaved = await store.adoptCategories(
+      [{ name: "研究", description: "研究文档" }, { name: "汇报", description: "汇报材料" }],
+      "ws-1",
+    );
+    assert.deepEqual(wsSaved.added, ["研究", "汇报"]);
+    assert.deepEqual(
+      wsSaved.categories.map((c) => [c.name, Boolean(c.fallback)]),
+      [["其他", true], ["研究", false], ["汇报", false]],
+    );
+    assert.equal(isDefaultOnly(wsSaved.categories), false);
+    assert.equal((await store.list("ws-1")).length, 3);
+    assert.deepEqual((await store.list()).map((c) => c.name), ["其他"], "shared rules stay default-only");
+    const effective = await store.forSessionWithSettings("ws-1");
+    assert.deepEqual(effective.records.map((c) => c.name), ["其他", "研究", "汇报"]);
+
+    // Customized rules are never overwritten or appended to.
+    await assert.rejects(
+      () => store.adoptCategories([{ name: "新分类", description: "不应写入" }], "ws-1"),
+      (e) => e instanceof CategoryError && e.code === "rules_customized" && e.status === 409,
+    );
+    assert.deepEqual((await store.list("ws-1")).map((c) => c.name), ["其他", "研究", "汇报"]);
+
+    // Validation failures write nothing.
+    await assert.rejects(() => store.adoptCategories([], "ws-2"), { code: "invalid_input" });
+    await assert.rejects(
+      () => store.adoptCategories([{ name: "A", description: "a" }, { name: "a", description: "b" }], "ws-2"),
+      { code: "duplicate_name" },
+    );
+    await assert.rejects(
+      () => store.adoptCategories([{ name: "其他", description: "x" }], "ws-2"),
+      { code: "duplicate_name" },
+    );
+    await assert.rejects(
+      () => store.adoptCategories([{ name: "a/b", description: "x" }], "ws-2"),
+      { code: "invalid_name" },
+    );
+    await assert.rejects(
+      () => store.adoptCategories([{ name: "研究", description: "" }], "ws-2"),
+      { code: "empty_description" },
+    );
+    assert.equal((await store.list("ws-2")).length, 0, "failed validation writes nothing");
+
+    // Shared rules can be adopted only while they are still default-only.
+    const sharedSaved = await store.adoptCategories([{ name: "通用", description: "通用分类" }], "");
+    assert.deepEqual(sharedSaved.added, ["通用"]);
+    assert.deepEqual((await store.list()).map((c) => c.name), ["其他", "通用"]);
+    await assert.rejects(
+      () => store.adoptCategories([{ name: "新", description: "x" }], "ws-3"),
+      { code: "rules_customized" },
+      "workspace without own rules inherits customized shared rules",
+    );
+
+    // User-saved rules in a workspace are never overwritten either.
+    await store.create({ name: "自定义", description: "用户自定义" }, "ws-4");
+    await assert.rejects(
+      () => store.adoptCategories([{ name: "新", description: "x" }], "ws-4"),
+      { code: "rules_customized" },
+    );
+    assert.deepEqual((await store.list("ws-4")).map((c) => c.name), ["自定义"]);
+    await store.close();
+
+    // Storage failure surfaces as a 503 and keeps existing values.
+    const failing = createFakeStorageDomain();
+    const failStore = createCategoryStore(failing.service);
+    await failStore.list();
+    failing.setFailGlobal(true);
+    await assert.rejects(
+      () => failStore.adoptCategories([{ name: "新", description: "x" }], ""),
+      (e) => e instanceof CategoryError && e.code === "storage_unavailable" && e.status === 503,
+    );
+    assert.equal((await failStore.list()).length, 1);
+    await failStore.close();
+  });
 });
 
 describe("plugin runtime, routes, tools, and disposers", () => {
-  it("registers skill, 3 tools, 7 routes, new archive contract, files list, rules, and cleans up", async () => {
+  it("registers skill, 4 tools, 7 routes, new archive contract, files list, rules, and cleans up", async () => {
     const fixture = makeTempDir("wao-rt-fix-");
     const cleanRoot = makeTempDir("wao-rt-clean-");
     const backupDir = join(fixture, "备份");
@@ -610,11 +703,12 @@ describe("plugin runtime, routes, tools, and disposers", () => {
     assert.equal(registered.skills.length, 1);
     assert.equal(registered.skills[0].metadata.version, packageJson.version);
     assert.equal(registered.skills[0].metadata.origin, "bundled");
-    assert.equal(registered.tools.length, 3);
+    assert.equal(registered.tools.length, 4);
     const auditTool = registered.tools.find((t) => t.name === "work_artifact_audit");
     const catTool = registered.tools.find((t) => t.name === "work_artifact_categories");
+    const saveTool = registered.tools.find((t) => t.name === "work_artifact_save_categories");
     const reorgTool = registered.tools.find((t) => t.name === "work_artifact_plan_reorg");
-    assert.ok(auditTool && catTool && reorgTool);
+    assert.ok(auditTool && catTool && saveTool && reorgTool);
 
     const catRes = await catTool.execute({}, {});
     assert.equal(catRes.backupDir, "备份");
@@ -623,6 +717,60 @@ describe("plugin runtime, routes, tools, and disposers", () => {
     assert.equal(catRes.customized, false);
     const renderedCat = catTool.output.render({}, catRes)[0].text;
     assert.match(renderedCat, /\[Summary\] backupDir="备份"/);
+    assert.match(renderedCat, /work_artifact_save_categories/);
+
+    // Assistant-chosen categories become formal workbench rules when uncustomized.
+    const sessionExec = { agent: { session: { header: { id: "session-A" } } } };
+    const savedWs = await saveTool.execute({
+      categories: [{ name: "研究", description: "研究文档" }, { name: "汇报", description: "汇报材料" }],
+    }, sessionExec);
+    assert.equal(savedWs.saved, true);
+    assert.equal(savedWs.savedTo, "workspace");
+    assert.deepEqual(savedWs.added, ["研究", "汇报"]);
+    assert.deepEqual(savedWs.categories.map((c) => c.name), ["其他", "研究", "汇报"]);
+    assert.ok(savedWs.categories.every((c) => typeof c.name === "string" && typeof c.description === "string" && !("id" in c)));
+    assert.equal(savedWs.fallbackCategory, "其他");
+    assert.equal(savedWs.customized, true);
+    assert.equal(savedWs.backupDir, "备份");
+    assert.equal(savedWs.indexFile, "工作区目录.md");
+    const renderedSaved = saveTool.output.render({}, savedWs)[0].text;
+    assert.match(renderedSaved, /保存为工作台的正式分类规则/);
+    assert.match(renderedSaved, /研究/);
+
+    // A second save must not overwrite user-visible rules.
+    await assert.rejects(
+      () => saveTool.execute({ categories: [{ name: "新分类", description: "不应写入" }] }, sessionExec),
+      (e) => e.code === "rules_customized" && e.status === 409,
+    );
+    const afterReject = await catTool.execute({}, sessionExec);
+    assert.equal(afterReject.customized, true);
+    assert.deepEqual(afterReject.categories.map((c) => c.name), ["其他", "研究", "汇报"]);
+    assert.match(catTool.output.render({}, afterReject)[0].text, /The work_artifact_save_categories tool refuses to overwrite rules/);
+    assert.equal((await catTool.execute({}, {})).customized, false, "workspace save does not change shared rules");
+
+    // The workbench list route immediately shows the saved rules.
+    const visible = await callRoute("list", { workspaceId: "A", clientVersion: packageJson.version });
+    assert.equal(visible.status, 200);
+    assert.equal(visible.body.customized, true);
+    assert.deepEqual(visible.body.categories.map((c) => c.name), ["其他", "研究", "汇报"]);
+
+    // Without a workspace the same tool saves to the shared rules.
+    const savedShared = await saveTool.execute({ categories: [{ name: "通用", description: "通用分类" }] }, {});
+    assert.equal(savedShared.savedTo, "shared");
+    assert.deepEqual(savedShared.added, ["通用"]);
+    assert.equal(savedShared.customized, true);
+    assert.deepEqual((await catTool.execute({}, {})).categories.map((c) => c.name), ["其他", "通用"]);
+    assert.deepEqual((await catTool.execute({}, sessionExec)).categories.map((c) => c.name), ["其他", "研究", "汇报"]);
+    await assert.rejects(
+      () => saveTool.execute({ categories: [{ name: "另一个", description: "x" }] }, {}),
+      (e) => e.code === "rules_customized" && e.status === 409,
+    );
+    assert.deepEqual((await catTool.execute({}, {})).categories.map((c) => c.name), ["其他", "通用"]);
+    // A workspace without own rules inherits the now-customized shared rules, so saving is refused there too.
+    await assert.rejects(
+      () => saveTool.execute({ categories: [{ name: "新分类", description: "x" }] }, { agent: { session: { header: { id: "session-B" } } } }),
+      (e) => e.code === "rules_customized" && e.status === 409,
+    );
 
     const abort = new AbortController();
     const pendingAudit = auditTool.execute({ root: backupDir }, { signal: abort.signal });
@@ -677,7 +825,7 @@ describe("plugin runtime, routes, tools, and disposers", () => {
     assert.equal(imp.status, 200);
     assert.equal((await callRoute("rules", { workspaceId: "A", action: "import", mode: "replace", revision: wsList.revision, file: ruleFile })).status, 409);
 
-    assert.equal(registered.effects.length, 12);
+    assert.equal(registered.effects.length, 13);
     assert.equal(routes.size, 7);
     assert.deepEqual(Object.keys(scopedStorage.specs[0].tables), ["workspaces"]);
     assert.deepEqual(Object.keys(settingsStorage.specs[0].tables), ["settings"]);
@@ -686,7 +834,10 @@ describe("plugin runtime, routes, tools, and disposers", () => {
     assert.equal(scopedStorage.closeCalls, 1);
     assert.equal(settingsStorage.closeCalls, 1);
     assert.equal(disposed.skill, true);
-    assert.deepEqual([...disposed.tools].sort(), ["work_artifact_audit", "work_artifact_categories", "work_artifact_plan_reorg"]);
+    assert.deepEqual(
+      [...disposed.tools].sort(),
+      ["work_artifact_audit", "work_artifact_categories", "work_artifact_plan_reorg", "work_artifact_save_categories"],
+    );
     assert.equal(routes.size, 0);
     assert.equal(disposedRoutes.length, 7);
   });
