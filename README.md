@@ -118,7 +118,7 @@ DeepSeek Harness（DSH）插件。内置 `work-artifact-organizer` 技能、三�
 dsh-work-artifact-organizer/
 ├─ package.json          # dsh.bundle.patch → cordis.patch.yml；零 npm 依赖；engines.dsh
 ├─ cordis.patch.yml      # 把本插件插入 profile 的 host 组合
-├─ lib/index.js          # Host 入口：注册技能、两个工具与分类 CRUD 路由
+├─ lib/index.js          # Host 入口：注册技能、三个工具与分类 CRUD 路由
 ├─ lib/client.js         # Client 入口：左侧导航与工作成果归档工作台（React.createElement，无构建步骤）
 ├─ lib/category-store.js # 分类定义校验、持久化与业务规则（storage domain）
 ├─ locale/en.json        # 英文展示元数据（名称、说明、详情页路径）
@@ -145,7 +145,7 @@ dsh-work-artifact-organizer/
 dsh plugin --profile desktop add "<插件目录>"
 ```
 
-- 安装后插件会显示在对应 profile 的插件列表中，状态为已启用；安装结果返回 `applied` 后新会话即可使用技能和两个只读工具，左侧栏「更多」菜单中出现「工作成果归档」入口。当前会话若未出现工具，开一个新会话即可；客户端页面若未刷新，重开「插件」页面查看。
+- 安装后插件会显示在对应 profile 的插件列表中，状态为已启用；安装结果返回 `applied` 后新会话即可使用技能和三个只读工具，左侧栏「更多」菜单中出现「工作成果归档」入口。当前会话若未出现工具，开一个新会话即可；客户端页面若未刷新，重开「插件」页面查看。
 - 本机 `desktop` profile 通过 `link:` 引用本项目。更新源码后，如桌面端仍在运行旧代码，保存当前工作并重启 DSH，再开新会话检查工具和工作台。
 - 其他路径或 profile 请按实际环境替换；插件目录通过 `link:` 安装，移动或删除插件目录后需要重新安装。
 
@@ -176,7 +176,7 @@ node scripts/verify.mjs
 5. **只读保证与工作目录解析**：审计前后夹具目录树（路径、大小、mtime）与索引文件字节不变；只有未传 `root` 或传相对路径时才调用当前会话目录解析（绝对路径与非法参数不触发）。
 6. **工作成果归档工作台**：内存 mock storage domain 上验证全新安装自动写入默认「其他」、模型工具可直接读取、旧版已有分类保持原样、删光后不复活、并发只初始化一次、初始化失败可重试、已保存分类在重开后保留；Host 侧校验（空名称/空说明、长度、非法字符、Windows 保留设备名、重名；`其他` 可新建和编辑）、创建/编辑/删除、并发同名创建串行化、存储写入/删除失败返回 503；HTTP 路由状态码/响应体/缓存头与错误码；工作区一级目录只读发现（优先 `备份\工作区目录.md`，其次根索引，跳过链接/锚点/`..`/不存在或非目录）、自动分类一键带入表单、未保存不写回；客户端槽位、侧栏入口、默认提示与中英字典键一致、API 路径、build-less 模块契约（在 Node VM 中加载并执行 `window.__ModuleLoader__.load` 引导）；`work_artifact_categories` 输出 schema、分类顺序、`customized` 标记以及默认/空状态下的自主临时归类引导。
 7. **Python 对照**：有 Python 时，把 Node 工具的 `report` 与打包的 `audit.py` 标准输出逐字比对（主夹具与干净夹具）；找不到 `python` 时跳过该项并提示。
-8. **卸载**：触发 disposer，断言技能、两个工具、七个路由、语言注册与存储 domain 能干净卸载。
+8. **卸载**：触发 disposer，断言技能、三个工具、七个路由、语言注册与存储 domain 能干净卸载。
 9. **性能与并发回归**：对比同步与异步审计结果，检查运行中取消、项目内文件对项目的覆盖、联接下的路径跳过、分类首次访问、单次扫描、无变化写入和关闭时等待保存。
 
 10. **1.5 工作台**覆盖归档项目、缺失索引、根联接、特殊链接、三种导入模式、兜底跟随、并发修改、失败后数据和继承状态。
