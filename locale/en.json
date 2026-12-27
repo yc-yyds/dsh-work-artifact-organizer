@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Work artifact organizer",
-    "description": "After each task, formal deliverables and needed materials are copied into 备份 (backup). It reads the workspace first and groups work by topic: saved custom rules come first; until customized (empty or unchanged default 其他), it checks existing top-level directories, reuses a suitable structure, or creates temporary categories from content, not a fixed template. Unclassifiable items go to 其他. A fresh install includes a default 其他 the model can read; users can rename, edit, or delete it; it is not recreated. Backup has up to three levels: category, task/project, optional subfolders. The 分类定义工作台 under 更多 manages shared/per-workspace categories and shows discovered top-level categories read-only to save as rules. Edits affect future tasks only and never move files; temporary categories are not saved back. Requested paths, formats, opt-outs, and AGENTS.md win; ordinary Q&A is not saved. Ask to audit a workspace read-only for broken index links, loose category files, and unlisted projects.",
+    "description": "The assistant archives finished work by topic in the current working folder under 备份. Open More → Work Artifact Archive to manage shared or workspace rules, set a fallback category and preview JSON imports or export your rules. Select a workspace to search projects, copy paths and check for broken links, loose files and unlisted projects. The workbench leaves existing files in place.",
     "detail": "docs/DETAIL.md"
   }
 }

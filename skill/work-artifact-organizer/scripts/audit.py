@@ -9,6 +9,60 @@ norm_key = (lambda value: value.lower()) if is_win else (lambda value: value)
 
 root = Path.cwd()
 index = root / "工作区目录.md"
+def linked(path):
+    return path.is_symlink() or path.is_junction()
+
+
+def index_links(text):
+    fence = None
+    for line in text.splitlines():
+        marker = re.match(r"^ {0,3}(\x60{3,}|~{3,})(.*)$", line)
+        if fence:
+            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+                fence = None
+            continue
+        if marker:
+            fence = marker[1]
+            continue
+        if re.match(r"^(?: {4}|\t)", line) and not re.match(r"[-*+]\s", line.lstrip()):
+            continue
+        line = re.sub(r"(\x60+).*?\1", "", line)
+        start = line.find("](")
+        while start >= 0:
+            begin = start + 2
+            angle = line.startswith("<", begin)
+            quote = ""
+            depth = 1
+            i = begin
+            while i < len(line):
+                ch = line[i]
+                if ch == "\\" and i + 1 < len(line) and line[i + 1] in "()\\\"'":
+                    i += 2
+                    continue
+                if angle:
+                    angle = ch != ">"
+                elif quote:
+                    if ch == quote:
+                        quote = ""
+                elif ch in ("'", '"') and line[i - 1].isspace():
+                    quote = ch
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if not depth:
+                        href = re.sub(r"\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\))$", "", line[begin:i].strip())
+                        href = re.sub(r"^<(.+)>$", r"\1", href)
+                        href = re.sub(r"\\([()])", r"\1", href)
+                        if href and not href.lower().startswith(("#", "https:", "http:")):
+                            yield href
+                        break
+                i += 1
+            start = line.find("](", i + 1)
+
+
+if any(linked(p) for p in [*reversed(index.parents), index]) or not index.is_file():
+    raise SystemExit("索引不存在、不是普通文件或路径含链接，已停止读取。")
 content = index.read_text(encoding="utf-8-sig")
 categories = {
     norm_key(name)
@@ -25,22 +79,23 @@ categories = {
 links = set()
 covered_projects = set()
 errors = 0
-for href in re.findall(r"\]\(([^)]+)\)", content):
-    if href.startswith(("#", "https:", "http:")):
-        continue
+for href in index_links(content):
     clean_href = href.split("#")[0]
-    has_trailing_slash = clean_href.endswith("/")
-    path = Path(unquote(clean_href))
-    if path.anchor or ".." in path.parts or not path.parts:
+    decoded = unquote(clean_href)
+    has_trailing_slash = decoded.endswith("/")
+    path = Path(decoded)
+    if "\0" in decoded or path.anchor or ".." in path.parts or not path.parts:
         print("需人工核对", href)
         continue
+    skip = any(linked(p) for p in [*reversed(path.parents), path])
     if (
-        (len(path.parts) == 1 and has_trailing_slash)
+        (not skip and path.is_dir())
+        or (len(path.parts) == 1 and has_trailing_slash)
         or (len(path.parts) == 2 and has_trailing_slash)
         or len(path.parts) >= 3
     ):
         categories.add(norm_key(path.parts[0]))
-    if any(p.is_symlink() or p.is_junction() for p in [*reversed(path.parents), path]):
+    if skip:
         print("跳过链接", path)
         continue
     if not path.exists():
@@ -51,13 +106,16 @@ for href in re.findall(r"\]\(([^)]+)\)", content):
     if len(path.parts) >= 2:
         covered_projects.add(norm_key(str(Path(*path.parts[:2]))))
 
-for folder in sorted(root.iterdir()):
+ignored = {"node_modules", "__pycache__", "dist", "build", "coverage", "tmp", "temp", "venv"}
+for folder in sorted(root.iterdir(), key=lambda p: norm_key(p.name).encode("utf-16-be", "surrogatepass")):
     if folder.name in {".git", "AGENTS.md", index.name}:
         continue
+    if root.name == "备份" and not folder.name.startswith(".") and folder.name.lower() not in ignored:
+        categories.add(norm_key(folder.name))
     if folder.is_symlink() or folder.is_junction() or norm_key(folder.name) not in categories or not folder.is_dir():
         print("原位保留，核对用途", folder.name)
         continue
-    for child in sorted(folder.iterdir()):
+    for child in sorted(folder.iterdir(), key=lambda p: norm_key(p.name).encode("utf-16-be", "surrogatepass")):
         rel = child.relative_to(root)
         if child.is_symlink() or child.is_junction():
             print("跳过链接", rel)
