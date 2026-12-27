@@ -199,7 +199,7 @@ const categoryStoreModule = await import(pathToFileURL(join(pluginRoot, "lib", "
 describe("manifest, metadata, and artwork", () => {
   it("declares valid package metadata, exports, files, and release fields", () => {
     assert.equal(packageJson.name, "dsh-work-artifact-organizer");
-    assert.equal(packageJson.version, "1.7.0");
+    assert.equal(packageJson.version, "1.8.0");
     assert.equal(packageJson.type, "module");
     assert.equal(packageJson.author, "yc-yyds");
     assert.equal(packageJson.repository?.type, "git");
@@ -767,6 +767,9 @@ describe("plugin runtime, routes, tools, and disposers", () => {
     );
     assert.deepEqual((await catTool.execute({}, {})).categories.map((c) => c.name), ["其他", "通用"]);
     // A workspace without own rules inherits the now-customized shared rules, so saving is refused there too.
+    const inherited = await callRoute("list", { workspaceId: "B", includeWorkspaces: true });
+    assert.equal(inherited.body.customized, true);
+    assert.deepEqual(inherited.body.categories, []);
     await assert.rejects(
       () => saveTool.execute({ categories: [{ name: "新分类", description: "x" }] }, { agent: { session: { header: { id: "session-B" } } } }),
       (e) => e.code === "rules_customized" && e.status === 409,
@@ -815,6 +818,33 @@ describe("plugin runtime, routes, tools, and disposers", () => {
     assert.equal(proj.totalEntries, 2);
     assert.deepEqual(proj.files.map((f) => [f.name, f.kind]), [["子目录", "dir"], ["报告.md", "file"]]);
     assert.ok(typeof proj.files[1].size === "number" && proj.files[1].size > 0);
+
+    // The workbench can fetch just the cards and then one project's direct
+    // entries. No file details should be returned for a collapsed project.
+    const summary = await callRoute("archive", { workspaceId: "A", view: "summary" });
+    const { files, totalEntries, ...card } = proj;
+    assert.deepEqual(summary.body.archive.audit, archRes.body.archive.audit);
+    assert.deepEqual(summary.body.archive.groups, [{ name: "科研", projects: [card] }]);
+    const detail = { workspaceId: "A", view: "project", root: backupDir, category: "科研", project: "项目甲" };
+    assert.deepEqual((await callRoute("archive", detail)).body.archive, { files, totalEntries });
+    for (const change of [
+      { category: ".." }, { project: "../项目甲" }, { project: "子目录" },
+      { project: proj.path }, { root: cleanRoot }, { workspaceId: "B" },
+    ]) {
+      assert.equal((await callRoute("archive", { ...detail, ...change })).body.error.code, "project_unavailable");
+    }
+    mkdirSync(join(cleanRoot, "未索引", "其他项目"), { recursive: true });
+    const other = { ...detail, workspaceId: "B", root: cleanRoot, category: "未索引", project: "其他项目" };
+    assert.equal((await callRoute("archive", other)).body.error.code, "project_unavailable");
+    writeFileSync(join(cleanRoot, "工作区目录.md"), "[项目](未索引/其他项目)\n", "utf8");
+    assert.deepEqual((await callRoute("archive", other)).body.archive, { files: [], totalEntries: 0 });
+    symlinkSync(cleanRoot, join(backupDir, "科研", "联接"), "junction");
+    assert.equal((await callRoute("archive", { ...detail, project: "联接" })).body.error.code, "linked_path");
+
+    for (let i = 0; i < 50; i++) writeFileSync(join(proj.path, i + ".txt"), "direct");
+    const updated = (await callRoute("archive", detail)).body.archive;
+    assert.equal(updated.totalEntries, 52);
+    assert.equal(updated.files.length, 50);
 
     // Rules import/fallback + revision lock
     const wsList = (await callRoute("list", { workspaceId: "A" })).body;
@@ -885,6 +915,7 @@ describe("client workbench bundle contract", () => {
       "CategoryList",
       "CategoryForm",
       "ArchivePanel",
+      "ProjectFiles",
       "AuditPanel",
       "RulesPanel",
       "buildUnlistedIndexMarkdown",
@@ -945,7 +976,7 @@ describe("client workbench bundle contract", () => {
     const dicts = locales.get("dsh-work-artifact-organizer");
     assert.deepEqual(Object.keys(dicts.zh).sort(), Object.keys(dicts.en).sort());
     for (const key of [
-      "archive.sort", "archive.files", "audit.copyIndexMd", "audit.copyFixPrompt",
+      "archive.sort", "archive.files", "archive.unlistedOnly", "audit.copyIndexMd", "audit.copyFixPrompt",
       "rules.settings", "rules.backupDir", "rules.indexFile", "rules.resetSettings",
       "auto.heading", "workspace.copyShared", "loadError.backToShared", "workspace.defaultHint",
     ]) {
