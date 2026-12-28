@@ -31,8 +31,27 @@ description: Use when producing or revising deliverable files or reusable formal
 3. 同主题已有项目时把本次任务的副本放回归档目录里的原项目文件夹；新主题放进匹配的已有一级分类，或放入按本次内容确定的一级分类，并新建以任务或项目命名的二级文件夹；正常新建二级、三级文件夹无需反复确认。
 4. 按工作主题归档，而非按 Word、Excel、图片等文件类型拆散项目。一级分类是本次归档的顶层主题，二级文件夹用具体任务或项目命名，三级只在一个任务内容较多时用于分组。分类名称保持简洁，不照搬与本工作区内容无关的示例。
 5. 归档目录内最多三级文件夹：`<backupDir>\<一级分类>\<二级任务或项目>\<三级内容分组>\`。一级是分类文件夹（含兜底分类）；二级是本次任务或项目文件夹，同一个新任务的文档、表格、图片、源码、正式成果及必要素材都放在同一个二级文件夹里，不按文件类型或单个文件拆到不同分类或项目；三级可选，不再继续嵌套。不要另造通用 `output`、`outputs` 或“待分类”作为默认交付位置。
-6. 成果本身按任务要求在适当位置生成，同时保证 `<backupDir>\<一级分类>\<二级任务或项目>\`（需要时到三级内容分组）下有一份内容一致的副本；只在聊天里交付的，直接把副本保存到目标二级任务/项目文件夹。既有代码仓库、运行项目、链接依赖、用户原件和项目里原有的备份路径保持原位，不搬动、不覆盖、不合并。只有用户明确要求整理旧文件时才进行下述复查；调整分类定义也不会自动整理、移动或删除旧目录。
+6. 成果本身按任务要求在适当位置生成，同时保证 `<backupDir>\<一级分类>\<二级任务或项目>\`（需要时到三级内容分组）下有一份内容一致的副本；只在聊天里交付的，先把最终内容落成文件再归档。在提供 `work_artifact_archive` 的环境中，优先用下方工具完成归档、索引与校验，不要手动再复制一份。既有代码仓库、运行项目、链接依赖、用户原件和项目里原有的备份路径保持原位，不搬动、不覆盖、不合并。只有用户明确要求整理旧文件时才进行下述复查；调整分类定义也不会自动整理、移动或删除旧目录。
 7. 整理归档目录或用户明确指定的工作区时，保证第一层除必要的全局规则、索引文件外全部是分类文件夹（含现有兜底分类）：能归属的散件和目录放进对应二级任务/项目文件夹，确实无法判断归属的收进兜底分类下的二级文件夹，不要让成果文件散落在归档根目录，且归档内层级不超过三级。
+
+## 在 DSH 中使用校验归档工具
+
+在具备 `work_artifact_archive` 的环境中，文件准备就绪后优先调用它完成复制、索引追加和完整性校验。调用前仍须先读 `work_artifact_categories`，按上述规则确定分类并在需要时保存正式规则。参数示例：
+
+`work_artifact_archive({ "source": "<当前工作区内相对路径>", "category": "<一级分类>", "project": "<二级任务或项目>", "group": "<可选三级分组>", "name": "<可选归档文件名>", "previousArchiveId": "<可选历史归档 id>" })`
+
+- `source` 必须位于当前工作区内且不能在归档目录中。工具只写入配置的归档目录及其索引，不修改、不删除源文件。
+- 工具会计算 SHA-256 并在复制后校验：内容相同且已有副本完好时返回 `duplicate`，不要为此换名重复保存；同一项目同名文件再次归档会自动创建下一版本；明确延续某条历史版本时传 `previousArchiveId`。
+- 工具记录当前会话 id/标题并自动追加一行相对链接索引。收尾时核对结果即可，不要手动重复添加同一条索引。
+- 返回 `archived` 或 `duplicate` 后，向用户报告归档路径、版本、校验结果与来源会话（若可用）。若工具失败，不要宣称已经保存；检查原因后重试，或在没有该工具的环境按原有流程手工复制、补索引并核对副本。
+- 归档库记录的旧版本与操作历史由工具维护，不覆盖、不删除。预览、全文搜索和完整性复验不修改归档原件。搜索会缓存正文到本机 DSH 存储，可在工作台清除当前目录的索引。这些功能，不替代对原件和交付格式本身的检查。
+
+## 历史版本与自动归档
+
+- 用户需要找回或比较以前的副本时，指引到「归档成果 → 成果档案」的「恢复副本」或「对比版本」。恢复会写入「已恢复成果」并避开重名文件。不要把恢复的文件直接覆盖到原路径。
+- PDF 可用本机 pdftotext 和可选 OCR 检索。扫描件识别受清晰度、页数与工具限制，必须核对原件中的重要数字，不能用无结果断定内容不存在。可批量识别 PDF。Office 对比显示部分版式和图表属性，仅在用户选定可信文件后调用本机 Office 查看页面差异，最终效果仍需打开成品核对。
+- 「回填历史成果」只复制用户勾选文件在磁盘上的当前内容。只有 DSH 仍能识别归属的会话才能参与。不得声称能借此还原丢失的旧内容。
+- 每轮结束自动归档默认关闭，由用户按工作区开启。打开后，插件会从正常结束的轮次收取已交付或成功写入、编辑的常用成果文件，按会话放入兜底分类。不要擅自开关。手工归档仍按本技能选择合适分类，关闭轮末收集不影响手工工具。
 
 ## 格式、命名和修订
 
@@ -44,7 +63,7 @@ description: Use when producing or revising deliverable files or reusable formal
 ## 收尾交付
 
 1. 用适合文件类型的方式验证原件和归档副本存在、可打开且内容完整；Office 或 PDF 成果按对应生成流程检查版面。写入失败时明确报告失败和待办，不宣称已经保存。
-2. 在 `<backupDir>\<indexFile>` 新增项目或入口变化时，更新其相关行或新增分类行，使用相对于归档目录的可点击相对链接，保留原有条目和说明。已有索引已能到达同一项目时无需重复添加每个文件。
+2. 在 `<backupDir>\<indexFile>` 新增项目或入口变化时，更新其相关行或新增分类行，使用相对于归档目录的可点击相对链接，保留原有条目和说明。使用 `work_artifact_archive` 时索引行由工具维护，只需核对，不要重复添加；手工归档且已有索引已能到达同一项目时，也无需重复添加每个文件。
 3. 最终回复默认给出成果和可点击的绝对路径（包括副本路径），简述检查结果；正文是否在聊天中展示仍按用户要求。若用户明确要求回复严格只含正文，仍按备份规则保存副本，回复中只放正文，把具体文件入口补到索引文件。若目标不可访问或权限不足，说明实际状态，需要时请求所缺权限，不静默换位置。
 
 ## 使用边界
@@ -63,4 +82,5 @@ description: Use when producing or revising deliverable files or reusable formal
 - **Step 1 — Read rules first**: Call `work_artifact_categories` before archiving. Always respect the returned `backupDir` (default `备份`), `indexFile` (default `工作区目录.md`), `fallbackCategory`, and `customized`. Do not hardcode folder names.
 - **Step 2 — Classify**: If `customized` is `true`, follow the saved category names and descriptions; use `fallbackCategory` only when nothing matches, and never rewrite those rules. If `customized` is `false`, inspect existing top-level folders and the index read-only first, reuse clear existing categories, or choose a few content-based categories; then, once the non-fallback level-1 categories are decided, call `work_artifact_save_categories` once with `{ "categories": [{ "name": "...", "description": "..." }] }` (do not include the fallback category). The fallback is preserved automatically, and the saved categories become formal workbench rules reused next time. Skip the call when only the fallback is used. If the call is refused with `rules_customized`, re-read `work_artifact_categories` and follow the existing rules; if storage fails, continue archiving and report that the categories were not saved.
 - **Layout**: Keep at most 3 levels under `<backupDir>`: `<backupDir>/<Category>/<TaskOrProject>/<OptionalGroup>/`. Keep all deliverables and essential assets for one task inside the same second-level folder. Update `<backupDir>/<indexFile>` with relative Markdown links.
+- **Verified archiving**: When `work_artifact_archive` is available, prefer it over manually copying the deliverable. Read `work_artifact_categories` first, then call `work_artifact_archive({ source, category, project, group?, name?, previousArchiveId? })`. `source` must be inside the current workspace and outside the archive. The tool verifies SHA-256 before and after copying, reuses an intact duplicate without copying again, creates the next version for the same project filename, appends the index entry, and records the current session id/title. Report the archived path, version, verification result and session. If it fails, do not claim the file was saved; retry after fixing the cause, or fall back to the manual copy/index workflow when the tool is unavailable.
 - **Audit & Reorg**: Run `work_artifact_audit` (read-only) to check broken links, loose files, unlisted projects, and skipped symlinks/junctions. Before any user-requested reorganization, run `work_artifact_plan_reorg` (read-only dry-run) to validate collisions, link boundaries, and SHA-256 checksums before moving anything. Never follow symlinks or junctions, and never delete or overwrite unrelated files.

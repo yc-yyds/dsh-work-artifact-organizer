@@ -1,7 +1,7 @@
 {
   "name": "dsh-work-artifact-organizer",
-  "version": "1.8.0",
-  "description": "DeepSeek Harness plugin that registers the work-artifact-organizer skill, read-only archive browsing, audits and reorganization planning, workspace category rules with JSON import and export, and an assistant tool that saves chosen categories as formal rules.",
+  "version": "1.13.0",
+  "description": "DeepSeek Harness plugin that registers the work-artifact-organizer skill, verified archiving with versions, deduplication and integrity checks, archive browsing, search and preview, audits and reorganization planning, and workspace category rules with JSON import and export.",
   "author": "yc-yyds",
   "repository": {
     "type": "git",

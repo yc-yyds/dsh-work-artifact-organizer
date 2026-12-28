@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Work artifact organizer",
-    "description": "The assistant archives finished work by topic under the configured archive folder (default: 备份). Open More → Work Artifact Archive to manage shared or workspace rules, customize the archive folder and index file name, set a fallback category, and preview JSON imports or export your rules. Until rules are customized, the assistant saves its chosen categories as formal workbench rules. Select a workspace to browse and sort projects, inspect direct files, copy index links or fix prompts, and run read-only index checks or reorganization dry-run plans. The workbench leaves existing files in place.",
+    "description": "The assistant archives finished work by topic under the configured archive folder (default: 备份). Open More → Work Artifact Archive to manage shared or workspace rules, customize the archive folder and index file name, set a fallback category, and preview JSON imports or export your rules. Until rules are customized, the assistant saves its chosen categories as formal workbench rules. Select a workspace to browse, search and preview archived work, deduplicate by content, keep version history, trace source sessions, review archive operations and integrity checks, and view category statistics. Sort and search projects, inspect direct files, copy index links or fix prompts, and run read-only index checks or reorganization dry-run plans. Filter by type, page through files, index text locally, batch OCR PDFs, compare text, Office pages and images, restore copies and import past work. End-of-turn archiving is off by default and can be enabled per workspace. Existing files stay in place.",
     "detail": "docs/DETAIL.md"
   }
 }
