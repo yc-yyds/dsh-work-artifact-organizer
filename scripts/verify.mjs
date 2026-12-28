@@ -1330,10 +1330,23 @@ describe("persistent text index, local helpers, and visual compare security", ()
     idx1.put(fileC, { text: "文档丙内容" });
     assert.equal(await idx1.save(), true);
     const idx3 = new TextIndex(disk.service, new SearchCache());
-    await idx3.prepare(scope, [fileA, fileB, fileC]);
+    await idx3.prepare(scope, [fileA, fileB, fileC], false, undefined, "ws-lru");
     assert.equal(idx3.get(fileA), undefined);
     assert.equal(idx3.get(fileB)?.text, "文档乙内容");
     assert.equal(idx3.get(fileC)?.text, "文档丙内容");
+    // Cross-workspace invalidation must not evict another workspace's same relative path.
+    idx3.invalidate("ws-other", [relB]);
+    assert.equal(idx3.get(fileB)?.text, "文档乙内容");
+    idx3.invalidate("ws-lru", [relB]);
+    assert.equal(idx3.get(fileB), undefined);
+    // Clearing with an unavailable storage domain must still flush RAM cache.
+    const failingIdx = new TextIndex({ open: async () => { throw new Error("storage down"); } }, new SearchCache());
+    await failingIdx.prepare(scope, [fileC], false, undefined, "ws-lru");
+    failingIdx.put(fileC, { text: "临时内存" });
+    assert.equal(failingIdx.cache.entries.size, 1);
+    await failingIdx.prepare(scope, [fileC], true, undefined, "ws-lru");
+    assert.equal(failingIdx.failed, true);
+    assert.equal(failingIdx.cache.entries.size, 0);
     await idx3.close();
     await idx1.close();
 
