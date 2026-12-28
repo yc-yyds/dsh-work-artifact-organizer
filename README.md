@@ -127,13 +127,16 @@ dsh-work-artifact-organizer/
 │  ├─ ocr.py             # 离线扫描件 PDF 按页 OCR
 │  ├─ office.py          # 离线 OOXML 版式、样式与图表属性比对
 │  ├─ render.py / .ps1   # Office 安全预检、Windows 只读导出与页面像素差异图
-│  └─ client.js          # Client 入口：免构建工作台（React.createElement + 中英字典）
+│  └─ client.js          # Client 入口：免构建工作台产物（由 src/client/ 经 npm run build:client 生成）
+├─ src/client/           # 工作台模块化源码（styles.css、i18n/{zh,en}.json、shared/archive/panels）
 ├─ locale/               # en.json / zh.json 插件展示元数据
 ├─ docs/                 # DETAIL.md / DETAIL.zh.md / preview.svg
 ├─ skill/work-artifact-organizer/
 │  ├─ SKILL.md           # 技能正文（中英双语）
 │  └─ scripts/audit.py   # 手工复查审计脚本
-├─ scripts/verify.mjs    # 零依赖 node:test 自动化验证套件
+├─ scripts/
+│  ├─ build-client.mjs   # 零依赖前端组装脚本（自动注入 package.json 版本号）
+│  └─ verify.mjs         # 零依赖 node:test 自动化验证套件
 ├─ CHANGELOG.md          # 完整逐版变更记录（1.1.0–1.13.0）
 └─ LICENSE
 ```

@@ -50,6 +50,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "build:client": "node scripts/build-client.mjs",
     "verify": "node --test scripts/verify.mjs"
   },
   "dsh": {

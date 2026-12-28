@@ -1986,12 +1986,20 @@ describe("plugin runtime, routes, tools, and disposers", () => {
 });
 
 describe("client workbench bundle contract", () => {
-  it("loads without build, exposes decomposed components, tab dirty guard, new features, and matching dicts", () => {
+  it("loads without build, exposes decomposed components, tab dirty guard, new features, and matching dicts", async () => {
     const clientPath = join(pluginRoot, "lib", "client.js");
     const clientSource = readFileSync(clientPath, "utf8");
+    const builderPath = join(pluginRoot, "scripts", "build-client.mjs");
+    if (existsSync(join(pluginRoot, "src", "client")) && existsSync(builderPath)) {
+      const { buildClientBundle } = await import(pathToFileURL(builderPath).href);
+      assert.equal(normalize(clientSource), normalize(buildClientBundle(pluginRoot)), "lib/client.js matches src/client/");
+    }
     assert.ok(clientSource.includes(`const CLIENT_VERSION = "${packageJson.version}"`));
     assert.match(clientSource, /const API_BASE = "api\/work-artifact-organizer\/categories"/);
     for (const fnName of [
+      "requestJson",
+      "copyText",
+      "renderPortal",
       "useArchiveScan",
       "WorkspaceHeader",
       "CategoryList",
@@ -2011,6 +2019,7 @@ describe("client workbench bundle contract", () => {
     ]) {
       assert.match(clientSource, new RegExp(`function ${fnName}\\(`), `client defines ${fnName}`);
     }
+    assert.doesNotMatch(clientSource, /background:#ddd|background:white;/, "dark-mode hardcoded CSS removed");
     assert.match(clientSource, /target\.kind === "tab"/);
     assert.match(clientSource, /page === "categories" && dirty/);
     assert.match(clientSource, /type:\s*"copyShared"/);
