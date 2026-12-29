@@ -57,37 +57,45 @@ function HistoryDialog({ t, workspaceId, close, refresh }) {
                   + " · " + formatDateTime(item.modified))))))));
 }
 
-function CollectionControls({ t, workspaceId, refresh, reload }) {
-  const [policy, setPolicy] = useState(null);
+function CollectionControls({ t, workspaceId, refresh, reload, policy: externalPolicy, policyError, onPolicyChange, onOpenHistory }) {
+  const [localPolicy, setLocalPolicy] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [history, setHistory] = useState(false);
+  const policy = externalPolicy !== undefined ? externalPolicy : localPolicy;
+  const shownError = error || policyError || "";
   const msg = (key, vars) => translate(t, "work." + key, vars);
+
   useEffect(() => {
+    if (externalPolicy !== undefined) return undefined;
     const controller = new AbortController();
     apiArchive("automatic", { workspaceId }, controller.signal).then(payload => {
-      if (!controller.signal.aborted) { setPolicy(payload.policy); setError(""); }
+      if (!controller.signal.aborted) { setLocalPolicy(payload.policy); setError(""); }
     }).catch(err => { if (!controller.signal.aborted) setError(errorText(t, err)); });
     return () => controller.abort();
-  }, [workspaceId, reload]);
+  }, [workspaceId, reload, externalPolicy !== undefined]);
+
   async function toggle() {
+    if (!policy) return;
     setBusy(true);
     setError("");
     try {
       const payload = await apiArchive("automatic", { workspaceId, revision: policy.revision, enabled: !policy.enabled });
-      setPolicy(payload.policy);
+      if (onPolicyChange) onPolicyChange(payload.policy);
+      else setLocalPolicy(payload.policy);
     } catch (err) { setError(errorText(t, err)); }
     finally { setBusy(false); }
   }
   const last = policy?.lastRun;
-  return h("div", { className: "wa-library-card wa-collection" },
+  const openHistory = onOpenHistory || (() => setHistory(true));
+  return h("div", { className: "wa-tool-section wa-collection" },
     h("div", { className: "wa-flex" },
       h("label", { className: "wa-grow wa-toggle" },
         h("input", { type: "checkbox", role: "switch", checked: !!policy?.enabled, disabled: busy || !policy,
           onChange: toggle }), msg("auto")),
-      action(msg("history"), () => setHistory(true), busy)),
+      action(msg("history"), openHistory, busy)),
     h("div", { className: "wa-path" }, msg("autoHelp")),
-    error ? h("div", { role: "alert" }, error) : null,
+    shownError ? h("div", { role: "alert", className: "wa-review" }, shownError) : null,
     last ? h("div", { className: "wa-path" }, msg("autoRun") + " · " + formatDateTime(last.at) + " · "
       + (last.error ? msg("autoFailed") : msg("summary", last)) + (last.truncated ? " " + msg("limit") : "")) : null,
     history ? h(HistoryDialog, { t, workspaceId, refresh, close: () => setHistory(false) }) : null);

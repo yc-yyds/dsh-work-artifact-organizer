@@ -3,7 +3,7 @@
 function Workbench(props) {
   const { t } = props;
   useWorkbenchStyles();
-  const [page, setPage] = useState("categories");
+  const [page, setPage] = useState(() => (lastWorkspace() ? "archive" : "categories"));
   const [archiveView, setArchiveView] = useState("library");
   const [revision, setRevision] = useState("");
   const [fallbackId, setFallbackId] = useState(null);
@@ -38,6 +38,11 @@ function Workbench(props) {
     loadState === "ready" && (page === "audit" || (page === "archive" && archiveView === "browse")),
     t,
   );
+
+  function notify(text, type = "success") {
+    if (!text) return;
+    setToast({ type, text });
+  }
 
   useEffect(() => {
     mountedRef.current = true;
@@ -159,6 +164,9 @@ function Workbench(props) {
       const isSameWorkspaceRefresh = target.preserveSelection === true && target.id === workspaceId;
       preserveSelectionRef.current = isSameWorkspaceRefresh && view.kind === "edit" ? view.id : null;
       setWorkspaceId(target.id);
+      if (target.id === "" && (page === "archive" || page === "audit")) {
+        setPage("categories");
+      }
       setReloadKey((value) => value + 1);
       setLoadState("loading");
       setToast(null);
@@ -257,7 +265,7 @@ function Workbench(props) {
       setView({ kind: "edit", id: saved.id });
       setDraft({ name: saved.name, description: saved.description });
       setBaseline({ name: saved.name, description: saved.description });
-      setToast({ type: "success", text: translate(t, wasCreate ? "toast.created" : "toast.saved") });
+      notify(translate(t, wasCreate ? "toast.created" : "toast.saved"));
     } catch (error) {
       if (!mountedRef.current) return;
       if (error && (error.field === "name" || error.field === "description")) {
@@ -288,7 +296,7 @@ function Workbench(props) {
       } else {
         setView({ kind: "empty" });
       }
-      setToast({ type: "success", text: translate(t, "toast.copiedShared") });
+      notify(translate(t, "toast.copiedShared"));
     } catch (error) {
       if (!mountedRef.current) return;
       setFormError(errorText(t, error));
@@ -348,7 +356,7 @@ function Workbench(props) {
         setBaseline({ name: "", description: "" });
       }
       resetMessages();
-      setToast({ type: "success", text: translate(t, "toast.deleted") });
+      notify(translate(t, "toast.deleted"));
     } catch (error) {
       if (!mountedRef.current) return;
       setPendingAction(null);
@@ -461,18 +469,20 @@ function Workbench(props) {
         applyCategoriesResult(payload, workspaceId);
         applyTarget({ kind: "empty" });
         setQuery("");
-        setToast({ type: "success", text: translate(t, "rules.saved") });
+        notify(translate(t, "rules.saved"));
       },
       onSettingsSaved(payload) {
         setArchiveSettings(payload.archiveSettings);
         setReloadKey((value) => value + 1);
-        setToast({ type: "success", text: translate(t, "rules.settingsSaved") });
+        notify(translate(t, "rules.settingsSaved"));
       },
     });
   } else if (page === "archive") {
-    content = h(ArchivePanel, { t, workspaceId, scan: archiveScan, view: archiveView, onViewChange: setArchiveView });
+    content = h(ArchivePanel, {
+      t, workspaceId, scan: archiveScan, view: archiveView, onViewChange: setArchiveView, onToast: notify,
+    });
   } else if (page === "audit") {
-    content = h(AuditPanel, { t, workspaceId, scan: archiveScan });
+    content = h(AuditPanel, { t, workspaceId, scan: archiveScan, onToast: notify });
   } else {
     content = h("div", { className: "wa-columns" },
       h(CategoryList, {

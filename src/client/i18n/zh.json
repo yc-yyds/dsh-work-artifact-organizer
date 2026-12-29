@@ -411,5 +411,19 @@
   "error.source_in_archive": "源文件已经在归档目录内，无需重复归档。",
   "error.source_unavailable": "请选择当前工作区内可读取的具体文件。",
   "error.category_not_found": "找不到对应分类，请刷新分类规则后重试。",
-  "error.invalid_path": "文件路径无效，不能包含链接或越界片段。"
+  "error.invalid_path": "文件路径无效，不能包含链接或越界片段。",
+  "ui.overviewToggle": "概览与占比",
+  "ui.toolsToggle": "维护与索引",
+  "ui.autoOn": "自动归档已开",
+  "ui.untrackedBadge": "{{count}} 未登记",
+  "ui.auditHealthyTitle": "目录结构健康",
+  "ui.auditHealthyDesc": "未发现失效链接、未列项目或分类散件。",
+  "ui.auditIssuesTitle": "发现 {{count}} 项待核对问题",
+  "ui.auditIssuesDesc": "异常项已自动置顶展开，可一键复制修复提示词交给助手处理。",
+  "ui.rulesReplaceWarn": "注意：「替换全部规则」会移除导入文件中未列出的旧分类（已归档文件保持原位），建议先导出备份。",
+  "ui.shaShort": "点击复制完整 SHA-256",
+  "ui.openPreview": "点击预览文件",
+  "ui.noWorkspaceHint": "当前在「通用分类」范围，请在右上角选择一个工作区以浏览和搜索其归档成果。",
+  "ui.filterCategory": "按分类",
+  "ui.allCategories": "全部分类 ({{count}})"
 }

@@ -1,4 +1,4 @@
-// Archive settings, fallback category selector, and JSON rule import/export panel.
+// Grouped card layout for archive settings, fallback selector, and JSON rule transfer.
 
 function RulesPanel({ t, workspaceId, scopeName, categories, revision, fallbackId, archiveSettings, onResult, onSettingsSaved, setBusy, busy, dirty }) {
   const [mode, setMode] = useState("skip");
@@ -114,78 +114,87 @@ function RulesPanel({ t, workspaceId, scopeName, categories, revision, fallbackI
 
   return h("section", { className: "wa-rules" },
     h("div", { className: "wa-scroll wa-rule-fields" },
-      dirty ? h("p", { role: "alert" }, label("rules.dirty")) : null,
-      h("h2", null, label("rules.settings")),
-      h("p", { className: "wa-path" }, label("rules.settingsHint")),
-      workspaceId && archiveSettings?.inherited
-        ? h("p", { className: "wa-default-hint" }, label("rules.settingsInherited"))
-        : null,
-      h("div", { className: "wa-settings-grid" },
-        h("div", { className: "wa-field" },
-          h("label", { className: "wa-label", htmlFor: "wa-backup-dir" }, label("rules.backupDir")),
+      dirty ? h("div", { role: "alert", className: "wa-alert" }, h(DialogAlertIcon, { size: 16 }), h("span", null, label("rules.dirty"))) : null,
+
+      // Card 1: Archive directory & index file
+      h("div", { className: "wa-library-card wa-rule-card" },
+        h("h2", null, label("rules.settings")),
+        h("p", { className: "wa-path" }, label("rules.settingsHint")),
+        workspaceId && archiveSettings?.inherited
+          ? h("p", { className: "wa-default-hint" }, label("rules.settingsInherited"))
+          : null,
+        h("div", { className: "wa-settings-grid" },
+          h("div", { className: "wa-field" },
+            h("label", { className: "wa-label", htmlFor: "wa-backup-dir" }, label("rules.backupDir")),
+            h("input", {
+              id: "wa-backup-dir", className: "wa-input", type: "text", maxLength: NAME_MAX,
+              value: backupDir, disabled: locked, placeholder: DEFAULT_BACKUP_DIR,
+              onChange: (event) => { setBackupDir(event.target.value); setSettingsError(""); },
+            })),
+          h("div", { className: "wa-field" },
+            h("label", { className: "wa-label", htmlFor: "wa-index-file" }, label("rules.indexFile")),
+            h("input", {
+              id: "wa-index-file", className: "wa-input", type: "text", maxLength: NAME_MAX,
+              value: indexFile, disabled: locked, placeholder: DEFAULT_INDEX_NAME,
+              onChange: (event) => { setIndexFile(event.target.value); setSettingsError(""); },
+            }))),
+        settingsError ? h("p", { role: "alert", className: "wa-review" }, settingsError) : null,
+        h("div", { className: "wa-flex wa-rule-actions" },
+          action(label("rules.saveSettings"), () => saveSettings(false), locked || !settingsDirty, true),
+          workspaceId && archiveSettings && !archiveSettings.inherited
+            ? action(label("rules.resetSettings"), () => saveSettings(true), locked)
+            : action(label("rules.resetDefaults"), () => {
+                setBackupDir(DEFAULT_BACKUP_DIR);
+                setIndexFile(DEFAULT_INDEX_NAME);
+                setSettingsError("");
+              }, locked))),
+
+      // Card 2: Fallback category
+      h("div", { className: "wa-library-card wa-rule-card" },
+        h("h2", null, label("rules.fallback")),
+        h("p", { className: "wa-path" }, label(workspaceId && !categories.length ? "rules.inherit" : "rules.explain")),
+        categories.length ? h("div", { className: "wa-flex" },
+          h("select", {
+            className: "wa-input wa-grow", "aria-label": label("rules.fallback"), value: selected, disabled: locked,
+            onChange: (event) => setSelected(event.target.value),
+          },
+            !fallbackId ? h("option", { value: "" }, label("rules.other")) : null,
+            categories.map((item) => h("option", { key: item.id, value: item.id }, item.name))),
+          action(label("rules.choose"), () => run("fallback"), locked || !selected || selected === fallbackId, true)) : null),
+
+      // Card 3: Rule migration & backup
+      h("div", { className: "wa-library-card wa-rule-card" + (mode === "replace" ? " is-caution" : "") },
+        h("div", { className: "wa-flex" },
+          h("h2", { className: "wa-grow" }, label("rules.transfer")),
+          action(label("rules.export"), download, busy || !categories.length)),
+        h("p", { className: "wa-path" }, label("rules.scope")),
+        h("div", { className: "wa-flex wa-rule-upload" },
           h("input", {
-            id: "wa-backup-dir", className: "wa-input", type: "text", maxLength: NAME_MAX,
-            value: backupDir, disabled: locked, placeholder: DEFAULT_BACKUP_DIR,
-            onChange: (event) => { setBackupDir(event.target.value); setSettingsError(""); },
-          })),
-        h("div", { className: "wa-field" },
-          h("label", { className: "wa-label", htmlFor: "wa-index-file" }, label("rules.indexFile")),
-          h("input", {
-            id: "wa-index-file", className: "wa-input", type: "text", maxLength: NAME_MAX,
-            value: indexFile, disabled: locked, placeholder: DEFAULT_INDEX_NAME,
-            onChange: (event) => { setIndexFile(event.target.value); setSettingsError(""); },
-          }))),
-      settingsError ? h("p", { role: "alert", className: "wa-review" }, settingsError) : null,
-      h("div", { className: "wa-flex", style: { marginTop: "10px" } },
-        action(label("rules.saveSettings"), () => saveSettings(false), locked || !settingsDirty, true),
-        workspaceId && archiveSettings && !archiveSettings.inherited
-          ? action(label("rules.resetSettings"), () => saveSettings(true), locked)
-          : action(label("rules.resetDefaults"), () => {
-              setBackupDir(DEFAULT_BACKUP_DIR);
-              setIndexFile(DEFAULT_INDEX_NAME);
-              setSettingsError("");
-            }, locked)),
-      h("hr"),
-      h("h2", null, label("rules.fallback")),
-      h("p", { className: "wa-path" }, label(workspaceId && !categories.length ? "rules.inherit" : "rules.explain")),
-      categories.length ? h("div", { className: "wa-flex" },
-        h("select", {
-          className: "wa-input wa-grow", "aria-label": label("rules.fallback"), value: selected, disabled: locked,
-          onChange: (event) => setSelected(event.target.value),
-        },
-          !fallbackId ? h("option", { value: "" }, label("rules.other")) : null,
-          categories.map((item) => h("option", { key: item.id, value: item.id }, item.name))),
-        action(label("rules.choose"), () => run("fallback"), locked || !selected || selected === fallbackId, true)) : null,
-      h("hr"),
-      h("div", { className: "wa-flex" },
-        h("h2", { className: "wa-grow" }, label("rules.transfer")),
-        action(label("rules.export"), download, busy || !categories.length)),
-      h("p", { className: "wa-path" }, label("rules.scope")),
-      h("div", { className: "wa-flex" },
-        h("input", {
-          type: "file", className: "wa-grow", accept: ".json,application/json", ref: input,
-          disabled: locked, "aria-label": label("rules.transfer"),
-          onChange: (event) => { setFile(event.target.files[0]); setPreview(null); setError(""); },
-        }),
-        h("select", {
-          className: "wa-input", value: mode, disabled: locked, "aria-label": label("rules.mode"),
-          onChange: (event) => { setMode(event.target.value); setPreview(null); setError(""); },
-        },
-          ["skip", "merge", "replace"].map((key) => h("option", { key, value: key }, label("rules." + key)))),
-        action(label("rules.preview"), () => run("preview"), locked || !file, true)),
-      error ? h("p", { role: "alert", className: "wa-review" }, error) : null,
-      preview ? h("div", { className: "wa-preview" },
-        ["added", "changed", "removed", "skipped"].map((key) => {
-          const items = preview.changes[key];
-          const descriptions = key === "added" ? new Map(preview.file.categories.map((entry) => [entry.name.trim(), entry.description])) : null;
-          return h("details", { key, open: key !== "skipped" && items.length > 0, className: "wa-group" },
-            h("summary", null, label("rules." + key), " · ", items.length),
-            items.map((item, i) => h("div", { key: i, className: "wa-finding" },
-              key === "changed"
-                ? [item.before, item.after].map((rule) => rule.name + " · " + rule.description).join(" → ")
-                : descriptions ? item + " · " + descriptions.get(item) : item)));
-        }),
-      ) : null),
+            type: "file", className: "wa-grow wa-file-input", accept: ".json,application/json", ref: input,
+            disabled: locked, "aria-label": label("rules.transfer"),
+            onChange: (event) => { setFile(event.target.files[0]); setPreview(null); setError(""); },
+          }),
+          h("select", {
+            className: "wa-input", value: mode, disabled: locked, "aria-label": label("rules.mode"),
+            onChange: (event) => { setMode(event.target.value); setPreview(null); setError(""); },
+          },
+            ["skip", "merge", "replace"].map((key) => h("option", { key, value: key }, label("rules." + key)))),
+          action(label("rules.preview"), () => run("preview"), locked || !file, true)),
+        mode === "replace" ? h("div", { className: "wa-warn-banner", role: "note" },
+          h(DialogAlertIcon, { size: 15 }), h("span", null, label("ui.rulesReplaceWarn"))) : null,
+        error ? h("p", { role: "alert", className: "wa-review" }, error) : null,
+        preview ? h("div", { className: "wa-preview" },
+          ["added", "changed", "removed", "skipped"].map((key) => {
+            const items = preview.changes[key];
+            const descriptions = key === "added" ? new Map(preview.file.categories.map((entry) => [entry.name.trim(), entry.description])) : null;
+            return h("details", { key, open: key !== "skipped" && items.length > 0, className: "wa-group" },
+              h("summary", null, label("rules." + key), " · ", items.length),
+              items.map((item, i) => h("div", { key: i, className: "wa-finding" },
+                key === "changed"
+                  ? [item.before, item.after].map((rule) => rule.name + " · " + rule.description).join(" → ")
+                  : descriptions ? item + " · " + descriptions.get(item) : item)));
+          }),
+        ) : null)),
     preview ? h("footer", { className: "wa-preview-actions" },
       h("span", { className: "wa-preview-summary" }, nextFallback),
       h("div", { className: "wa-flex" },

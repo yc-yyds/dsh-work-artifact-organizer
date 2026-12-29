@@ -65,3 +65,23 @@ function DialogAlertIcon(props) {
     h("path", { d: "M12 16.7h.01" }),
   );
 }
+
+function SearchIcon(props) {
+  const size = props && typeof props.size === "number" ? props.size : 15;
+  return h(
+    "svg",
+    iconProps(size),
+    h("circle", { cx: "11", cy: "11", r: "6.5" }),
+    h("path", { d: "M16 16l4.2 4.2" }),
+  );
+}
+
+function RefreshIcon(props) {
+  const size = props && typeof props.size === "number" ? props.size : 14;
+  return h(
+    "svg",
+    iconProps(size),
+    h("path", { d: "M20 11a8 8 0 1 0 2 5.3" }),
+    h("path", { d: "M20 4v7h-7" }),
+  );
+}

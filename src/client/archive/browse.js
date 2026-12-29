@@ -78,7 +78,7 @@ function ProjectFiles({ t, workspaceId, result, category, item, refresh }) {
       : null);
 }
 
-function ArchiveBrowseView({ t, workspaceId, scan }) {
+function ArchiveBrowseView({ t, workspaceId, scan, onToast }) {
   const [query, setQuery] = useState("");
   const [unlistedOnly, setUnlistedOnly] = useState(false);
   const [sortBy, setSortBy] = useState("modified");
@@ -97,7 +97,9 @@ function ArchiveBrowseView({ t, workspaceId, scan }) {
 
   async function copy(value) {
     const ok = await copyText(value);
-    setNotice(label(ok ? "archive.copied" : "archive.manual"));
+    const msg = label(ok ? "archive.copied" : "archive.manual");
+    if (onToast) onToast(msg);
+    else setNotice(msg);
   }
 
   const groups = scan.result?.data?.groups;

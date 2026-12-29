@@ -411,5 +411,19 @@
   "error.source_in_archive": "The source file is already inside the archive folder.",
   "error.source_unavailable": "Choose a readable file inside the current workspace.",
   "error.category_not_found": "The category was not found. Refresh the category rules and try again.",
-  "error.invalid_path": "The file path is not valid or contains a link or an out-of-bounds segment."
+  "error.invalid_path": "The file path is not valid or contains a link or an out-of-bounds segment.",
+  "ui.overviewToggle": "Overview & Breakdown",
+  "ui.toolsToggle": "Maintenance & Index",
+  "ui.autoOn": "Auto-archive on",
+  "ui.untrackedBadge": "{{count}} untracked",
+  "ui.auditHealthyTitle": "Archive Catalog Healthy",
+  "ui.auditHealthyDesc": "No broken links, unlisted projects, or loose category files were found.",
+  "ui.auditIssuesTitle": "{{count}} item(s) need attention",
+  "ui.auditIssuesDesc": "Actionable findings are expanded at the top. Copy the fix prompt to have the assistant resolve them.",
+  "ui.rulesReplaceWarn": "Warning: Replace removes existing categories omitted from the imported file (archived files stay untouched). Export a backup first.",
+  "ui.shaShort": "Click to copy full SHA-256",
+  "ui.openPreview": "Click to preview file",
+  "ui.noWorkspaceHint": "Currently in Shared scope. Pick a workspace in the top bar to browse and search its archived deliverables.",
+  "ui.filterCategory": "Category",
+  "ui.allCategories": "All categories ({{count}})"
 }

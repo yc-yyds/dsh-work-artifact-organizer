@@ -28,6 +28,31 @@ function normalizeCategoryName(value) {
   return String(value || "").trim().normalize("NFC").toLowerCase();
 }
 
+function fileTypeBadge(typeOrName) {
+  let type = typeOrName || "other";
+  if (typeof type === "string" && type.includes(".")) {
+    const ext = type.slice(type.lastIndexOf(".")).toLowerCase();
+    if ([".docx", ".doc", ".odt", ".rtf"].includes(ext)) type = "word";
+    else if (ext === ".pdf") type = "pdf";
+    else if ([".xlsx", ".xls", ".ods", ".csv", ".tsv"].includes(ext)) type = "sheet";
+    else if ([".pptx", ".ppt", ".odp"].includes(ext)) type = "slides";
+    else if ([".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".tif", ".tiff", ".avif"].includes(ext)) type = "image";
+    else if ([".md", ".markdown", ".txt", ".html", ".htm", ".tex", ".rst"].includes(ext)) type = "text";
+    else if ([".mp3", ".wav", ".m4a", ".aac", ".ogg", ".mp4", ".webm", ".mov", ".mkv"].includes(ext)) type = "media";
+    else type = "other";
+  }
+  const map = {
+    word: { text: "DOC", tone: "doc" },
+    pdf: { text: "PDF", tone: "pdf" },
+    sheet: { text: "XLS", tone: "xls" },
+    slides: { text: "PPT", tone: "ppt" },
+    image: { text: "IMG", tone: "img" },
+    text: { text: "TXT", tone: "txt" },
+    media: { text: "AV", tone: "media" },
+  };
+  return map[type] || { text: "FILE", tone: "other" };
+}
+
 async function copyText(value) {
   try {
     await navigator.clipboard.writeText(value);

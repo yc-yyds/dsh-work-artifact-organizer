@@ -1,4 +1,4 @@
-// Workspace header, category cards, list pane, and category editor form.
+// Compact two-row workspace header, category cards, list pane, and category editor form.
 
 function CategoryCard(props) {
   const { category, selected, disabled, onSelect, badge } = props;
@@ -25,42 +25,47 @@ function WorkspaceHeader(props) {
   return h(
     "header",
     { className: "wa-page-head" },
-    h("h1", { className: "wa-page-title" }, translate(t, "nav.title")),
-    h("nav", { className: "wa-tabs" },
-      ["categories", "archive", "audit", "rules"].map((key) =>
-        h("button", {
-          key, type: "button", disabled: busyNow, "aria-current": page === key ? "page" : undefined,
-          onClick: () => onSelectTab(key),
+    h("div", { className: "wa-topbar" },
+      h("div", { className: "wa-brand" },
+        h("span", { className: "wa-brand-icon", "aria-hidden": true }, h(WorkbenchIcon, { size: 18 })),
+        h("h1", { className: "wa-page-title" }, translate(t, "nav.title"))),
+      h("div", { className: "wa-scope" },
+        h("label", { htmlFor: "wa-workspace" }, translate(t, editing ? "workspace.edit" : "workspace.label")),
+        h("select", {
+          id: "wa-workspace", className: "wa-input", value: workspaceId,
+          disabled: busyNow || loadState === "loading",
+          onChange: (event) => onSelectWorkspace(event.target.value),
         },
-          translate(t, "tab." + key),
-          key === "categories" && dirty ? h("span", { className: "wa-dirty-dot", "aria-label": translate(t, "form.unsaved") }) : null))),
-    h("div", { className: "wa-scope" },
-      h("label", { htmlFor: "wa-workspace" }, translate(t, editing ? "workspace.edit" : "workspace.label")),
-      h("select", {
-        id: "wa-workspace", className: "wa-input", value: workspaceId,
-        disabled: busyNow || loadState === "loading",
-        onChange: (event) => onSelectWorkspace(event.target.value),
-      },
-        workspaceId && !chosen ? h("option", { value: workspaceId, disabled: true },
-          translate(t, loadState === "loading" ? "loading" : "workspace.gone")) : null,
-        h("option", { value: "" }, translate(t, "workspace.shared")),
-        workspaces.map((item) => h("option", { key: item.id, value: item.id },
-          item.title + (item.categoryCount > 0 ? " (" + item.categoryCount + ")" : "") + " · " + item.path))),
-      h("button", {
-        type: "button", className: "wa-btn wa-btn-secondary wa-btn-compact",
-        disabled: busyNow || loadState === "loading",
-        onClick: () => onRefresh(loadErrorCode === "workspace_unavailable"),
-      }, translate(t, "workspace.refresh"))),
-    editing && loadState === "ready" ? h("div", { className: "wa-scope-info" },
-      workspaceId
-        ? h("strong", { title: chosen?.path }, translate(t, "workspace.only", { name: scopeName }))
-        : inherited.length
-          ? h("details", { key: "shared" },
-              h("summary", null, translate(t, "workspace.affected", { count: inherited.length })),
-              h("ul", null, inherited.map((item) =>
-                h("li", { key: item.id }, [item.title, item.path].filter(Boolean).join(" · ") || item.id))))
-          : h("span", null, translate(t, "workspace.none"))) : null,
-    warning && page === "categories" ? h("p", { role: "alert", className: "wa-review" }, warning) : null,
+          workspaceId && !chosen ? h("option", { value: workspaceId, disabled: true },
+            translate(t, loadState === "loading" ? "loading" : "workspace.gone")) : null,
+          h("option", { value: "" }, translate(t, "workspace.shared")),
+          workspaces.map((item) => h("option", { key: item.id, value: item.id },
+            item.title + (item.categoryCount > 0 ? " (" + item.categoryCount + ")" : "") + " · " + item.path))),
+        h("button", {
+          type: "button", className: "wa-btn wa-btn-secondary wa-btn-compact",
+          disabled: busyNow || loadState === "loading",
+          onClick: () => onRefresh(loadErrorCode === "workspace_unavailable"),
+          title: translate(t, "workspace.refresh"),
+        }, h(RefreshIcon, { size: 13 }), h("span", null, translate(t, "workspace.refresh"))))),
+    h("div", { className: "wa-nav-row" },
+      h("nav", { className: "wa-tabs", "aria-label": translate(t, "nav.title") },
+        ["archive", "audit", "categories", "rules"].map((key) =>
+          h("button", {
+            key, type: "button", disabled: busyNow, "aria-current": page === key ? "page" : undefined,
+            onClick: () => onSelectTab(key),
+          },
+            translate(t, "tab." + key),
+            key === "categories" && dirty ? h("span", { className: "wa-dirty-dot", "aria-label": translate(t, "form.unsaved") }) : null))),
+      editing && loadState === "ready" ? h("div", { className: "wa-scope-info" },
+        workspaceId
+          ? h("span", { className: "wa-scope-pill", title: chosen?.path }, translate(t, "workspace.only", { name: scopeName }))
+          : inherited.length
+            ? h("details", { key: "shared", className: "wa-scope-details" },
+                h("summary", null, translate(t, "workspace.affected", { count: inherited.length })),
+                h("ul", null, inherited.map((item) =>
+                  h("li", { key: item.id }, [item.title, item.path].filter(Boolean).join(" · ") || item.id))))
+            : h("span", { className: "wa-scope-pill" }, translate(t, "workspace.none"))) : null),
+    warning && page === "categories" ? h("p", { role: "alert", className: "wa-review wa-head-note" }, warning) : null,
     loadState === "ready" && page === "categories" && !warning ? [
       workspaceId && !categories.length ? h("p", { key: "subtitle", className: "wa-page-subtitle", role: "status" },
         translate(t, "workspace.inherit")) : null,
